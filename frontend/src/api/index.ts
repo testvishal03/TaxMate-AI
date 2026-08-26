@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { Document, Extraction, Readiness, TaxProfile, Tokens, User } from '../types'
+import type { Document, Extraction, Readiness, ReconciliationSummary, TaxProfile, Tokens, User } from '../types'
 export const authApi = {
   register:(data:{full_name:string;email:string;password:string})=>api<User>('/auth/register',{method:'POST',body:JSON.stringify(data)}),
   login:(data:{email:string;password:string})=>api<Tokens>('/auth/login',{method:'POST',body:JSON.stringify(data)}),
@@ -9,9 +9,9 @@ export const authApi = {
 export const profileApi = { get:()=>api<TaxProfile>('/tax-profile'), save:(data:TaxProfile)=>api<TaxProfile>('/tax-profile',{method:'PUT',body:JSON.stringify(data)}) }
 export const documentsApi = {
   list:()=>api<Document[]>('/documents'), get:(id:string)=>api<Document>(`/documents/${id}`),
-  upload:(file:File)=>{const body=new FormData();body.append('file',file);return api<Document>('/documents/upload',{method:'POST',body})},
+  upload:(file:File,documentType:'FORM_16'|'AIS'|'FORM_26AS'='FORM_16')=>{const body=new FormData();body.append('file',file);body.append('document_type',documentType);return api<Document>('/documents/upload',{method:'POST',body})},
   process:(id:string)=>api<Document>(`/documents/${id}/process`,{method:'POST'}), extraction:(id:string)=>api<Extraction>(`/documents/${id}/extraction`),
   remove:(id:string)=>api<void>(`/documents/${id}`,{method:'DELETE'})
 }
 export const dashboardApi = { readiness:()=>api<Readiness>('/dashboard/readiness') }
-
+export const reconciliationApi={run:()=>api<ReconciliationSummary>('/reconciliation/run',{method:'POST'}),summary:()=>api<ReconciliationSummary>('/reconciliation/summary')}

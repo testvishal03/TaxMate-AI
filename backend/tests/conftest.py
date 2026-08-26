@@ -37,6 +37,12 @@ def client():
     with TestClient(app) as value: yield value
     app.dependency_overrides.clear()
 
+@pytest.fixture
+def db():
+    value=TestingSession()
+    try: yield value
+    finally: value.close()
+
 
 @pytest.fixture
 def auth(client):

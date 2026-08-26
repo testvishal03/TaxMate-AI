@@ -135,3 +135,13 @@ class ReadinessOut(BaseModel):
     items: list[ReadinessItem]
     disclaimer: str
 
+
+class ReconciliationResultOut(ORMModel):
+    id: str; item_type: str; item_subtype: str | None; primary_document_id: str | None; comparison_document_id: str | None
+    primary_amount: Decimal | None; comparison_amount: Decimal | None; difference_amount: Decimal | None
+    status: str; severity: str; code: str; message: str; confidence: Decimal; needs_review: bool; metadata_json: dict
+
+
+class ReconciliationSummaryOut(ORMModel):
+    id: str; financial_year: str; assessment_year: str; status: str; result_count: int; warning_count: int; error_count: int
+    completed_at: datetime | None; results: list[ReconciliationResultOut]

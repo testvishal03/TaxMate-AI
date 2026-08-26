@@ -57,6 +57,33 @@ class Severity(str, enum.Enum):
     ERROR = "error"
 
 
+class AISCategory(str, enum.Enum):
+    SALARY = "salary"; BANK_INTEREST = "bank_interest"; DEPOSIT_INTEREST = "deposit_interest"
+    DIVIDEND = "dividend"; SECURITIES_TRANSACTION = "securities_transaction"
+    MUTUAL_FUND_TRANSACTION = "mutual_fund_transaction"; CAPITAL_GAINS_RELATED = "capital_gains_related"
+    RENT = "rent"; FOREIGN_REMITTANCE = "foreign_remittance"; TDS_RELATED = "tds_related"
+    OTHER_INCOME = "other_income"; OTHER_TRANSACTION = "other_transaction"; UNKNOWN = "unknown"
+
+
+class AmountSemantic(str, enum.Enum):
+    INCOME = "income"; GROSS_TRANSACTION_VALUE = "gross_transaction_value"; TAX_DEDUCTED = "tax_deducted"
+    TAX_DEPOSITED = "tax_deposited"; INTEREST = "interest"; DIVIDEND = "dividend"; SALARY = "salary"; UNKNOWN = "unknown"
+
+
+class NormalizedItemType(str, enum.Enum):
+    SALARY = "salary"; TDS = "tds"; BANK_INTEREST = "bank_interest"; DEPOSIT_INTEREST = "deposit_interest"
+    DIVIDEND = "dividend"; SECURITIES_TRANSACTION = "securities_transaction"; MUTUAL_FUND_TRANSACTION = "mutual_fund_transaction"
+    HOUSE_PROPERTY_RELATED = "house_property_related"; CAPITAL_GAIN_RELATED = "capital_gain_related"
+    OTHER_INCOME = "other_income"; TAX_PAYMENT = "tax_payment"; UNKNOWN = "unknown"
+
+
+class ReconciliationStatus(str, enum.Enum):
+    MATCHED = "matched"; MATCHED_WITH_TOLERANCE = "matched_with_tolerance"; DIFFERENT = "different"
+    MISSING_FROM_FORM16 = "missing_from_form16"; MISSING_FROM_AIS = "missing_from_ais"
+    MISSING_FROM_26AS = "missing_from_26as"; ADDITIONAL_INFORMATION = "additional_information"
+    NEEDS_REVIEW = "needs_review"; NOT_COMPARABLE = "not_comparable"
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -211,3 +238,88 @@ class DocumentValidationResult(Base):
     message: Mapped[str] = mapped_column(String(500))
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AISExtraction(TimestampMixin, Base):
+    __tablename__ = "ais_extractions"; __table_args__ = MYSQL_TABLE_ARGS
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), unique=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    financial_year: Mapped[str | None] = mapped_column(String(7), index=True)
+    assessment_year: Mapped[str | None] = mapped_column(String(7), index=True)
+    taxpayer_name: Mapped[str | None] = mapped_column(String(200))
+    taxpayer_pan_protected: Mapped[str | None] = mapped_column(String(255))
+    overall_confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4), default=0)
+    raw_extraction_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    raw_text: Mapped[str | None] = mapped_column(Text)
+    transactions: Mapped[list["AISTransaction"]] = relationship(cascade="all, delete-orphan")
+
+
+class AISTransaction(TimestampMixin, Base):
+    __tablename__ = "ais_transactions"
+    __table_args__ = (Index("ix_ais_tx_user_year", "user_id", "financial_year"), MYSQL_TABLE_ARGS)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    ais_extraction_id: Mapped[str] = mapped_column(ForeignKey("ais_extractions.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    category: Mapped[AISCategory] = mapped_column(Enum(AISCategory)); subcategory: Mapped[str | None] = mapped_column(String(100))
+    information_source: Mapped[str | None] = mapped_column(String(255)); source_identifier: Mapped[str | None] = mapped_column(String(50), index=True)
+    description: Mapped[str | None] = mapped_column(Text)
+    reported_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2)); accepted_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2)); modified_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    amount_semantic: Mapped[AmountSemantic] = mapped_column(Enum(AmountSemantic), default=AmountSemantic.UNKNOWN)
+    transaction_date: Mapped[datetime | None] = mapped_column(DateTime); financial_year: Mapped[str | None] = mapped_column(String(7), index=True)
+    confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4)); needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
+    source_text: Mapped[str | None] = mapped_column(Text); page_number: Mapped[int | None] = mapped_column(Integer); metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Form26ASExtraction(TimestampMixin, Base):
+    __tablename__ = "form26as_extractions"; __table_args__ = MYSQL_TABLE_ARGS
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), unique=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    financial_year: Mapped[str | None] = mapped_column(String(7), index=True); assessment_year: Mapped[str | None] = mapped_column(String(7), index=True)
+    taxpayer_name: Mapped[str | None] = mapped_column(String(200)); taxpayer_pan_protected: Mapped[str | None] = mapped_column(String(255))
+    overall_confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4), default=0); raw_extraction_json: Mapped[dict] = mapped_column(JSON, default=dict); raw_text: Mapped[str | None] = mapped_column(Text)
+    tds_entries: Mapped[list["Form26ASTDSEntry"]] = relationship(cascade="all, delete-orphan")
+
+
+class Form26ASTDSEntry(TimestampMixin, Base):
+    __tablename__ = "form26as_tds_entries"
+    __table_args__ = (Index("ix_26as_user_year", "user_id", "financial_year"), MYSQL_TABLE_ARGS)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    form26as_extraction_id: Mapped[str] = mapped_column(ForeignKey("form26as_extractions.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True); user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    deductor_name: Mapped[str | None] = mapped_column(String(255)); deductor_tan: Mapped[str | None] = mapped_column(String(20), index=True); section_code: Mapped[str | None] = mapped_column(String(20))
+    transaction_date: Mapped[datetime | None] = mapped_column(DateTime); financial_year: Mapped[str | None] = mapped_column(String(7), index=True)
+    amount_paid_or_credited: Mapped[Decimal | None] = mapped_column(Numeric(15, 2)); tax_deducted: Mapped[Decimal | None] = mapped_column(Numeric(15, 2)); tax_deposited: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    status: Mapped[str | None] = mapped_column(String(50)); confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4)); needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
+    source_text: Mapped[str | None] = mapped_column(Text); page_number: Mapped[int | None] = mapped_column(Integer); metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class NormalizedTaxItem(TimestampMixin, Base):
+    __tablename__ = "normalized_tax_items"
+    __table_args__ = (Index("ix_normalized_user_period_type", "user_id", "financial_year", "item_type"), MYSQL_TABLE_ARGS)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id); user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    financial_year: Mapped[str | None] = mapped_column(String(7), index=True); assessment_year: Mapped[str | None] = mapped_column(String(7), index=True)
+    source_document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True); source_document_type: Mapped[DocumentType] = mapped_column(Enum(DocumentType))
+    source_extraction_id: Mapped[str | None] = mapped_column(String(36)); source_record_id: Mapped[str | None] = mapped_column(String(36))
+    item_type: Mapped[NormalizedItemType] = mapped_column(Enum(NormalizedItemType), index=True); item_subtype: Mapped[str | None] = mapped_column(String(100))
+    source_name: Mapped[str | None] = mapped_column(String(255)); source_identifier: Mapped[str | None] = mapped_column(String(50), index=True)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2)); amount_semantic: Mapped[AmountSemantic] = mapped_column(Enum(AmountSemantic)); transaction_date: Mapped[datetime | None] = mapped_column(DateTime)
+    confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4)); needs_review: Mapped[bool] = mapped_column(Boolean, default=False); metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ReconciliationRun(Base):
+    __tablename__ = "reconciliation_runs"; __table_args__ = (Index("ix_rec_run_user_period", "user_id", "financial_year"), MYSQL_TABLE_ARGS)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id); user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    financial_year: Mapped[str] = mapped_column(String(7)); assessment_year: Mapped[str] = mapped_column(String(7)); started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now()); completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True)); status: Mapped[str] = mapped_column(String(30)); result_count: Mapped[int] = mapped_column(Integer, default=0); warning_count: Mapped[int] = mapped_column(Integer, default=0); error_count: Mapped[int] = mapped_column(Integer, default=0); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    results: Mapped[list["ReconciliationResult"]] = relationship(cascade="all, delete-orphan")
+
+
+class ReconciliationResult(TimestampMixin, Base):
+    __tablename__ = "reconciliation_results"; __table_args__ = (Index("ix_rec_result_user_status", "user_id", "status"), MYSQL_TABLE_ARGS)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id); run_id: Mapped[str] = mapped_column(ForeignKey("reconciliation_runs.id", ondelete="CASCADE"), index=True); user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    financial_year: Mapped[str] = mapped_column(String(7)); assessment_year: Mapped[str] = mapped_column(String(7)); item_type: Mapped[NormalizedItemType] = mapped_column(Enum(NormalizedItemType), index=True); item_subtype: Mapped[str | None] = mapped_column(String(100))
+    primary_item_id: Mapped[str | None] = mapped_column(ForeignKey("normalized_tax_items.id", ondelete="SET NULL")); comparison_item_id: Mapped[str | None] = mapped_column(ForeignKey("normalized_tax_items.id", ondelete="SET NULL")); primary_document_id: Mapped[str | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL")); comparison_document_id: Mapped[str | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"))
+    primary_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2)); comparison_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2)); difference_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    status: Mapped[ReconciliationStatus] = mapped_column(Enum(ReconciliationStatus), index=True); severity: Mapped[Severity] = mapped_column(Enum(Severity)); code: Mapped[str] = mapped_column(String(100)); message: Mapped[str] = mapped_column(Text); confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4)); needs_review: Mapped[bool] = mapped_column(Boolean, default=False); metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)

@@ -1,10 +1,10 @@
 # TaxMate AI
 
-TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestone 1 helps a user create a tax profile, upload a machine-readable Form 16 PDF, review structured extracted values, understand key terms, and track preparation readiness.
+TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestones 1–2 help a user create a tax profile, extract Form 16, AIS and Form 26AS PDFs, review normalized records, cross-check salary and TDS, understand additional AIS information, and track preparation readiness.
 
 It does **not** calculate or submit an ITR, recommend a tax regime, guarantee correctness, or replace a Chartered Accountant.
 
-## Milestone 1
+## Milestones 1–2
 
 - Registration, login, protected APIs, short-lived access JWTs, hashed/rotating refresh-token sessions, logout and revocation
 - Tax questionnaire and one tax profile per user
@@ -16,6 +16,10 @@ It does **not** calculate or submit an ITR, recommend a tax regime, guarantee co
 - Masked PAN/TAN in dashboard APIs and no financial contents in application logs
 - Deterministic explanations and preparation-readiness score
 - Responsive React dashboard, document workflow, extraction review, empty/error/loading states
+- Transaction-level AIS and Form 26AS extraction with protected PAN and source evidence
+- Document-independent normalized tax items with explicit amount semantics
+- Deterministic, run-tracked salary/TDS/additional-information reconciliation
+- Dedicated Tax Data Check UI and upgraded seven-part readiness score
 
 ## Architecture
 
@@ -31,6 +35,8 @@ FastAPI routes → services → repositories → SQLAlchemy → MySQL 8
 Document → extraction → structured data → validation → versioned rules (future)
                                                → calculation (future) → explanation
 ```
+
+Milestone 2 adds `document-specific extraction → normalized_tax_items → reconciliation_runs/results`. Reconciliation always uses the latest successfully processed document of each supported type. Older uploads remain available but are not included in the latest check.
 
 The parser never calls an LLM. Tax calculation and eligibility are intentionally absent. Versioned rule registration starts at `backend/app/tax_rules/`; the AY 2026-27 module is an explicit no-calculation placeholder, so changing tax rules need not leak into routes, React, or parsing code.
 
@@ -100,18 +106,21 @@ See `backend/.env.example`. Important settings include JWT expiry, all MySQL con
 | POST | `/api/auth/logout` | Revoke refresh session |
 | GET | `/api/auth/me` | Current user |
 | GET, PUT | `/api/tax-profile` | Read/update tax profile |
-| POST | `/api/documents/upload` | Upload Form 16 PDF |
+| POST | `/api/documents/upload` | Upload Form 16, AIS, or Form 26AS PDF |
 | GET | `/api/documents` | List owned documents |
 | GET, DELETE | `/api/documents/{id}` | Read/delete owned document |
 | POST | `/api/documents/{id}/process` | Idempotently parse and validate |
 | GET | `/api/documents/{id}/extraction` | Masked extraction and explanations |
 | GET | `/api/dashboard/readiness` | Deterministic preparation indicator |
+| POST | `/api/reconciliation/run` | Rebuild normalized cross-document checks idempotently |
+| GET | `/api/reconciliation`, `/api/reconciliation/summary` | Latest reconciliation run |
+| GET | `/api/reconciliation/{result_id}` | One owned result |
 
 All tax-profile, document and dashboard endpoints require `Authorization: Bearer <access-token>`.
 
 ## MySQL schema
 
-The initial migration creates seven InnoDB-compatible relational tables:
+The two migrations create fourteen InnoDB-compatible relational tables. Milestone 2 adds:
 
 - `users`
 - `refresh_tokens`
@@ -120,6 +129,10 @@ The initial migration creates seven InnoDB-compatible relational tables:
 - `form16_extractions`
 - `document_extracted_fields`
 - `document_validation_results`
+- `ais_extractions`, `ais_transactions`
+- `form26as_extractions`, `form26as_tds_entries`
+- `normalized_tax_items`
+- `reconciliation_runs`, `reconciliation_results`
 
 UUID strings are primary keys. Foreign keys use meaningful cascade behavior. Email, token hash, one-profile-per-user, one-extraction-per-document and one-field-name-per-document are unique. User/document, expiry, upload-time and validation lookup columns are indexed. Monetary columns are `DECIMAL(15,2)`; parser and validation metadata use MySQL JSON.
 
@@ -128,6 +141,14 @@ UUID strings are primary keys. Foreign keys use meaningful cascade behavior. Ema
 The processor extracts text per page with PyMuPDF, scores multiple Form 16 markers, finds identity/year/money values near known labels, safely normalizes Indian-formatted currency, validates formats and year relationships, and saves evidence plus confidence. A second processing request replaces fields and validations within the same extraction instead of creating duplicates. Low-confidence values and validation warnings produce `needs_review`.
 
 Supported fields include employee/employer identity, PAN/TAN, FY/AY, salary under section 17 components, gross salary, standard deduction, professional tax, income chargeable under salaries, Chapter VI-A/80C/80CCD(1B)/80D, taxable income, income tax, surcharge, cess, total tax and TDS. Layout variation means fields can remain unknown.
+
+## AIS, Form 26AS and reconciliation
+
+`AISParser` detects common AIS markers and produces multiple classified records for salary, bank/deposit interest, dividends, securities, mutual funds, rent, TDS-related and other/unknown information. Every amount carries a semantic such as `salary`, `interest`, or `gross_transaction_value`; securities sale values are never treated as gains.
+
+`Form26ASParser` produces one TDS row per deductor/quarter-like source row, retaining TAN, section, paid amount, deducted amount, deposited amount, confidence and evidence. Reconciliation aggregates these rows before comparing them with aggregate Form 16 TDS.
+
+The deterministic engine compares salary between Form 16 and AIS, compares aggregate TDS between Form 16 and 26AS, detects AIS-only interest/dividends, and flags securities/mutual-fund transactions for review. It uses exact TAN as the strongest identity key, conservative organization-name normalization as secondary evidence, a centralized ₹0.50 rounding tolerance, and a strict filing-period guard. Results use stable codes and never declare which conflicting source is legally correct.
 
 ## Security and privacy
 
@@ -150,20 +171,23 @@ cd backend
 python -m pytest -q
 ```
 
-Coverage includes registration, duplicate email, wrong password, authenticated identity, refresh rotation, logout, tax profile CRUD, invalid file rejection, ownership, processing, idempotency, masking, currency normalization, detection, extraction, validation and readiness.
+Coverage includes all Milestone 1 behavior plus AIS/26AS detection, multi-row parsing, classification and amount semantics; normalized item generation; salary match, aggregated TDS difference, additional interest, securities safety warning, ownership, and a full three-PDF API flow with idempotent reruns.
 
 ## Known limitations
 
 - Scanned PDFs require future OCR and are marked `needs_review`.
 - Form 16 layouts vary; more parser strategies and fixtures will be needed.
 - PAN storage is isolated but application-level encryption-at-rest is not implemented yet.
-- AIS, Form 26AS, reconciliation, multiple-employer aggregation and actual tax computation are not implemented.
+- AIS and Form 26AS layouts vary; the current rule parsers target machine-readable label/row formats and will need more production fixtures.
+- AIS values do not automatically represent taxable income, and securities transaction values do not represent capital gains.
+- Multiple employers are stored and aggregation-safe, but advanced employer-record matching is limited to exact TAN and conservative normalized names.
+- Old/new regime calculation, ITR recommendation and ITR submission are not implemented.
 - No LLM is used, and no ITR is generated or submitted.
 - Readiness is only a preparation indicator.
 
 ## Roadmap
 
-The recommended next milestone is authentication hardening and user-session operations in a deployment environment, followed by AIS/Form 26AS parsing and reconciliation. Later work can add versioned deterministic tax calculations and verified-knowledge explanations without allowing generated text to become authoritative financial arithmetic.
+The recommended Milestone 3 is a versioned deterministic tax-calculation engine with old-vs-new-regime comparison. Generated text must remain outside authoritative financial arithmetic.
 
 ## Disclaimer
 

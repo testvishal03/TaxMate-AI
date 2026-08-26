@@ -4,9 +4,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
-import fitz
-
 from app.utils.money import normalize_currency
+from app.parsers.common import extract_pdf_text
 
 
 @dataclass
@@ -56,11 +55,7 @@ class Form16Parser(DocumentParser):
     }
 
     def extract_text(self, file_path: str | Path) -> tuple[str, list[str]]:
-        pages: list[str] = []
-        with fitz.open(str(file_path)) as pdf:
-            for page in pdf:
-                pages.append(page.get_text("text"))
-        return "\n".join(pages), pages
+        return extract_pdf_text(file_path)
 
     def detection_confidence(self, text: str) -> float:
         lowered = text.lower()
@@ -98,4 +93,3 @@ class Form16Parser(DocumentParser):
                     confidence = .86 if len([m for m in candidates if m]) == 1 else .72
                     result.fields[name] = ParsedField(name, raw, str(amount), confidence, match.group(0)[:250], needs_review=confidence < .75)
         return result
-
