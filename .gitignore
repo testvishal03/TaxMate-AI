@@ -6,8 +6,8 @@ __pycache__/
 backend/uploads/*
 !backend/uploads/.gitkeep
 frontend/node_modules/
+/node_modules/
 frontend/dist/
 *.log
 .idea/
 .vscode/
-

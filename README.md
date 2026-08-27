@@ -74,6 +74,8 @@ alembic upgrade head
 python -m uvicorn app.main:app --reload
 ```
 
+The Docker MySQL service is exposed on host port `3307` by default because many Windows installations already use `3306`. Override the mapping with `MYSQL_HOST_PORT`; keep backend `MYSQL_PORT` set to the same host port.
+
 From Command Prompt, activate with `.venv\Scripts\activate.bat`. Change all development passwords and `JWT_SECRET` before any shared or deployed use. The database name defaults to `taxmate`. SQLAlchemy builds a `mysql+pymysql://` URL from the `MYSQL_*` variables and requests `utf8mb4`.
 
 Swagger UI is at <http://localhost:8000/docs>, ReDoc at <http://localhost:8000/redoc>, and the health endpoint at <http://localhost:8000/health>.
@@ -91,6 +93,17 @@ The frontend defaults to `http://localhost:8000/api`. Override it with `VITE_API
 ```powershell
 npm run build
 ```
+
+## Run backend and frontend together
+
+After MySQL is healthy and `backend/.env` is configured, install the root development helper once and start both applications:
+
+```powershell
+npm install
+npm run dev
+```
+
+This starts FastAPI on `http://localhost:8000` and Vite on `http://localhost:5173`. Press `Ctrl+C` once to stop both. MySQL remains managed separately with `docker compose up -d mysql`.
 
 ## Environment variables
 
