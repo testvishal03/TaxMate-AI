@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { Document, Extraction, Readiness, ReconciliationSummary, TaxProfile, Tokens, User } from '../types'
+import type { Document, Extraction, Readiness, ReconciliationSummary, TaxCalculation, TaxCalculationInput, TaxComparison, TaxProfile, Tokens, User } from '../types'
 export const authApi = {
   register:(data:{full_name:string;email:string;password:string})=>api<User>('/auth/register',{method:'POST',body:JSON.stringify(data)}),
   login:(data:{email:string;password:string})=>api<Tokens>('/auth/login',{method:'POST',body:JSON.stringify(data)}),
@@ -15,3 +15,9 @@ export const documentsApi = {
 }
 export const dashboardApi = { readiness:()=>api<Readiness>('/dashboard/readiness') }
 export const reconciliationApi={run:()=>api<ReconciliationSummary>('/reconciliation/run',{method:'POST'}),summary:()=>api<ReconciliationSummary>('/reconciliation/summary')}
+export const taxCalculationsApi={
+  input:()=>api<TaxCalculationInput>('/tax-calculations/input'),
+  run:(regime:'old'|'new')=>api<TaxCalculation>('/tax-calculations/run',{method:'POST',body:JSON.stringify({regime})}),
+  compare:()=>api<TaxComparison>('/tax-calculations/compare',{method:'POST'}),
+  latest:()=>api<TaxComparison>('/tax-calculations/comparison/latest')
+}

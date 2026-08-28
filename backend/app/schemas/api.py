@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.models.entities import DocumentType, EmploymentType, ProcessingStatus, TaxRegime
+from app.tax_rules.base import DeductionEvaluation, SourceAmount, TaxTraceStep
 
 
 class ORMModel(BaseModel):
@@ -145,3 +146,39 @@ class ReconciliationResultOut(ORMModel):
 class ReconciliationSummaryOut(ORMModel):
     id: str; financial_year: str; assessment_year: str; status: str; result_count: int; warning_count: int; error_count: int
     completed_at: datetime | None; results: list[ReconciliationResultOut]
+
+
+class TaxCalculationRequest(BaseModel):
+    regime: Literal["old", "new"]
+
+
+class TaxCalculationInputOut(BaseModel):
+    user_id: str; financial_year: str; assessment_year: str; taxpayer_category: str
+    salary: SourceAmount; bank_interest: SourceAmount; deposit_interest: SourceAmount
+    dividend: SourceAmount; other_income: SourceAmount; tds_credit: SourceAmount
+    deductions_reported: dict[str, SourceAmount]; review_items: list[dict]
+    assumptions: list[str]; source_document_ids: list[str]
+
+
+class TaxCalculationOut(BaseModel):
+    id: str; created_at: datetime; financial_year: str; assessment_year: str
+    regime: Literal["old", "new"]; status: str; rule_version: str
+    gross_total_income: Decimal; eligible_deductions: Decimal; taxable_income: Decimal
+    tax_before_rebate: Decimal; rebate: Decimal; marginal_relief: Decimal
+    tax_after_rebate: Decimal; surcharge: Decimal; cess: Decimal; gross_tax_liability: Decimal
+    tds_credit: Decimal; estimated_tax_payable: Decimal; estimated_refund: Decimal
+    deductions: list[DeductionEvaluation]; trace: list[TaxTraceStep]
+    assumptions: list[str]; warnings: list[str]; source_document_ids: list[str]
+    disclaimer: str; input: TaxCalculationInputOut
+
+
+class TaxCalculationListItem(ORMModel):
+    id: str; financial_year: str; assessment_year: str; regime: str; status: str
+    taxable_income: Decimal; gross_tax_liability: Decimal; tds_credit: Decimal
+    estimated_tax_payable: Decimal; estimated_refund: Decimal; rule_version: str; created_at: datetime
+
+
+class TaxComparisonOut(BaseModel):
+    id: str; financial_year: str; assessment_year: str; status: str
+    lower_tax_regime: str | None; difference_amount: Decimal; created_at: datetime
+    old: TaxCalculationOut; new: TaxCalculationOut

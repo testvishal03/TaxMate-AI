@@ -1,10 +1,10 @@
 # TaxMate AI
 
-TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestones 1–2 help a user create a tax profile, extract Form 16, AIS and Form 26AS PDFs, review normalized records, cross-check salary and TDS, understand additional AIS information, and track preparation readiness.
+TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestones 1–3 cover profile creation, Form 16/AIS/Form 26AS extraction, reconciliation, and a traceable AY 2026–27 old-vs-new-regime estimate.
 
-It does **not** calculate or submit an ITR, recommend a tax regime, guarantee correctness, or replace a Chartered Accountant.
+It does **not** submit an ITR, guarantee correctness, or replace a Chartered Accountant. A lower-tax comparison is an estimate, not personalised tax advice.
 
-## Milestones 1–2
+## Milestones 1–3
 
 - Registration, login, protected APIs, short-lived access JWTs, hashed/rotating refresh-token sessions, logout and revocation
 - Tax questionnaire and one tax profile per user
@@ -20,6 +20,11 @@ It does **not** calculate or submit an ITR, recommend a tax regime, guarantee co
 - Document-independent normalized tax items with explicit amount semantics
 - Deterministic, run-tracked salary/TDS/additional-information reconciliation
 - Dedicated Tax Data Check UI and upgraded seven-part readiness score
+- Canonical calculation input built from only the latest processed documents, with source provenance and no income double counting
+- Versioned AY 2026–27 deterministic rules for resident salaried individuals below 60
+- Old/new slabs, standard deduction, supported Chapter VI-A caps, section 87A rebate, new-regime marginal relief, 4% cess, TDS and statutory rounding
+- Immutable, idempotent calculation snapshots and persisted regime comparisons
+- Calculation trail, deduction review, assumptions, warnings, payable/refund and comparison UI
 
 ## Architecture
 
@@ -32,13 +37,14 @@ FastAPI routes → services → repositories → SQLAlchemy → MySQL 8
                        ├→ DocumentStorage → local uploads
                        └→ PyMuPDF → Form16Parser → validators → relational extraction
 
-Document → extraction → structured data → validation → versioned rules (future)
-                                               → calculation (future) → explanation
+Document → extraction → normalized data → reconciliation → canonical input
+                                                       → versioned tax rules
+                                                       → persisted estimate + trace
 ```
 
-Milestone 2 adds `document-specific extraction → normalized_tax_items → reconciliation_runs/results`. Reconciliation always uses the latest successfully processed document of each supported type. Older uploads remain available but are not included in the latest check.
+Reconciliation and tax calculation always use the latest successfully processed document of each supported type. Older uploads remain auditable but are excluded from the current estimate. Securities and mutual-fund transaction values are review signals and are never counted as capital gains.
 
-The parser never calls an LLM. Tax calculation and eligibility are intentionally absent. Versioned rule registration starts at `backend/app/tax_rules/`; the AY 2026-27 module is an explicit no-calculation placeholder, so changing tax rules need not leak into routes, React, or parsing code.
+The parser and authoritative arithmetic never call an LLM. Versioned rules live in `backend/app/tax_rules/`, isolated from routes, React, and parsing code.
 
 ## Repository
 
@@ -128,12 +134,19 @@ See `backend/.env.example`. Important settings include JWT expiry, all MySQL con
 | POST | `/api/reconciliation/run` | Rebuild normalized cross-document checks idempotently |
 | GET | `/api/reconciliation`, `/api/reconciliation/summary` | Latest reconciliation run |
 | GET | `/api/reconciliation/{result_id}` | One owned result |
+| GET | `/api/tax-calculations/input` | Preview canonical sourced input |
+| POST | `/api/tax-calculations/run` | Persist/reuse an old or new regime calculation |
+| GET | `/api/tax-calculations` | Calculation history |
+| GET | `/api/tax-calculations/{id}` | Calculation input, result and audit trail |
+| POST | `/api/tax-calculations/compare` | Run both regimes and persist comparison |
+| GET | `/api/tax-calculations/comparison/latest` | Latest comparison |
+| GET | `/api/tax-rules/{assessment_year}` | Rule scope, version and official sources |
 
 All tax-profile, document and dashboard endpoints require `Authorization: Bearer <access-token>`.
 
 ## MySQL schema
 
-The two migrations create fourteen InnoDB-compatible relational tables. Milestone 2 adds:
+The three migrations create sixteen InnoDB-compatible relational tables, including:
 
 - `users`
 - `refresh_tokens`
@@ -146,6 +159,7 @@ The two migrations create fourteen InnoDB-compatible relational tables. Mileston
 - `form26as_extractions`, `form26as_tds_entries`
 - `normalized_tax_items`
 - `reconciliation_runs`, `reconciliation_results`
+- `tax_calculation_runs`, `tax_regime_comparisons`
 
 UUID strings are primary keys. Foreign keys use meaningful cascade behavior. Email, token hash, one-profile-per-user, one-extraction-per-document and one-field-name-per-document are unique. User/document, expiry, upload-time and validation lookup columns are indexed. Monetary columns are `DECIMAL(15,2)`; parser and validation metadata use MySQL JSON.
 
@@ -162,6 +176,12 @@ Supported fields include employee/employer identity, PAN/TAN, FY/AY, salary unde
 `Form26ASParser` produces one TDS row per deductor/quarter-like source row, retaining TAN, section, paid amount, deducted amount, deposited amount, confidence and evidence. Reconciliation aggregates these rows before comparing them with aggregate Form 16 TDS.
 
 The deterministic engine compares salary between Form 16 and AIS, compares aggregate TDS between Form 16 and 26AS, detects AIS-only interest/dividends, and flags securities/mutual-fund transactions for review. It uses exact TAN as the strongest identity key, conservative organization-name normalization as secondary evidence, a centralized ₹0.50 rounding tolerance, and a strict filing-period guard. Results use stable codes and never declare which conflicting source is legally correct.
+
+## Deterministic tax calculation
+
+Milestone 3 supports AY 2026–27 normal-rate income for a resident salaried individual below 60. It includes salary, AIS bank/deposit interest, dividends and other normal income; uses Form 26AS for deposited TDS credit when available; and evaluates structured Form 16 values for 80C, 80CCD(1B), 80D and professional tax. Profile booleans never become monetary claims.
+
+Inputs and outputs are JSON snapshots keyed by a SHA-256 input hash plus regime and rule version, so rerunning unchanged data returns the same record. Each result exposes slab steps, deduction decisions, assumptions, warnings and source-document IDs. Special-rate capital gains are excluded, and income above ₹50 lakh is explicitly `unsupported` because surcharge is outside this milestone.
 
 ## Security and privacy
 
@@ -184,7 +204,7 @@ cd backend
 python -m pytest -q
 ```
 
-Coverage includes all Milestone 1 behavior plus AIS/26AS detection, multi-row parsing, classification and amount semantics; normalized item generation; salary match, aggregated TDS difference, additional interest, securities safety warning, ownership, and a full three-PDF API flow with idempotent reruns.
+Coverage includes parsing/reconciliation plus AY 2026–27 slab edges, old/new rebates, marginal relief, statutory deduction caps, TDS/refunds, section 288 rounding, securities-turnover exclusion, unsupported surcharge scope, ownership, calculation idempotency and regime-comparison APIs.
 
 ## Known limitations
 
@@ -194,13 +214,15 @@ Coverage includes all Milestone 1 behavior plus AIS/26AS detection, multi-row pa
 - AIS and Form 26AS layouts vary; the current rule parsers target machine-readable label/row formats and will need more production fixtures.
 - AIS values do not automatically represent taxable income, and securities transaction values do not represent capital gains.
 - Multiple employers are stored and aggregation-safe, but advanced employer-record matching is limited to exact TAN and conservative normalized names.
-- Old/new regime calculation, ITR recommendation and ITR submission are not implemented.
+- Only AY 2026–27, normal-rate income, and resident salaried individuals below 60 are supported by the tax engine.
+- Special-rate capital gains, house-property computation, surcharge, senior-citizen rules, business income and advanced deductions are explicitly not calculated.
+- The lower estimated regime is a numeric comparison, not personalised advice. ITR generation and submission are not implemented.
 - No LLM is used, and no ITR is generated or submitted.
 - Readiness is only a preparation indicator.
 
 ## Roadmap
 
-The recommended Milestone 3 is a versioned deterministic tax-calculation engine with old-vs-new-regime comparison. Generated text must remain outside authoritative financial arithmetic.
+The recommended Milestone 4 is a cited tax knowledge base with retrieval-assisted explanations. Generated text must remain outside authoritative financial arithmetic.
 
 ## Disclaimer
 

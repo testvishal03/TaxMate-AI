@@ -84,6 +84,19 @@ class ReconciliationStatus(str, enum.Enum):
     NEEDS_REVIEW = "needs_review"; NOT_COMPARABLE = "not_comparable"
 
 
+class CalculationRegime(str, enum.Enum):
+    OLD = "old"
+    NEW = "new"
+
+
+class CalculationStatus(str, enum.Enum):
+    COMPLETE = "complete"
+    PROVISIONAL = "provisional"
+    NEEDS_REVIEW = "needs_review"
+    UNSUPPORTED = "unsupported"
+    FAILED = "failed"
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -323,3 +336,52 @@ class ReconciliationResult(TimestampMixin, Base):
     primary_item_id: Mapped[str | None] = mapped_column(ForeignKey("normalized_tax_items.id", ondelete="SET NULL")); comparison_item_id: Mapped[str | None] = mapped_column(ForeignKey("normalized_tax_items.id", ondelete="SET NULL")); primary_document_id: Mapped[str | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL")); comparison_document_id: Mapped[str | None] = mapped_column(ForeignKey("documents.id", ondelete="SET NULL"))
     primary_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2)); comparison_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2)); difference_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
     status: Mapped[ReconciliationStatus] = mapped_column(Enum(ReconciliationStatus), index=True); severity: Mapped[Severity] = mapped_column(Enum(Severity)); code: Mapped[str] = mapped_column(String(100)); message: Mapped[str] = mapped_column(Text); confidence: Mapped[Decimal] = mapped_column(Numeric(5, 4)); needs_review: Mapped[bool] = mapped_column(Boolean, default=False); metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class TaxCalculationRun(Base):
+    __tablename__ = "tax_calculation_runs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "input_hash", "regime", "rule_version", name="uq_tax_run_input_regime_rule"),
+        Index("ix_tax_run_user_period", "user_id", "financial_year", "assessment_year"),
+        MYSQL_TABLE_ARGS,
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    financial_year: Mapped[str] = mapped_column(String(7), index=True)
+    assessment_year: Mapped[str] = mapped_column(String(7), index=True)
+    regime: Mapped[CalculationRegime] = mapped_column(Enum(CalculationRegime), index=True)
+    status: Mapped[CalculationStatus] = mapped_column(Enum(CalculationStatus), index=True)
+    input_hash: Mapped[str] = mapped_column(String(64))
+    input_snapshot_json: Mapped[dict] = mapped_column(JSON)
+    result_snapshot_json: Mapped[dict] = mapped_column(JSON)
+    gross_total_income: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    eligible_deductions: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    taxable_income: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    gross_tax_liability: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    tds_credit: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    estimated_tax_payable: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    estimated_refund: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    rule_version: Mapped[str] = mapped_column(String(50), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TaxRegimeComparison(Base):
+    __tablename__ = "tax_regime_comparisons"
+    __table_args__ = (
+        UniqueConstraint("old_regime_run_id", "new_regime_run_id", name="uq_tax_comparison_runs"),
+        Index("ix_tax_comparison_user_period", "user_id", "financial_year", "assessment_year"),
+        MYSQL_TABLE_ARGS,
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    financial_year: Mapped[str] = mapped_column(String(7))
+    assessment_year: Mapped[str] = mapped_column(String(7))
+    old_regime_run_id: Mapped[str] = mapped_column(ForeignKey("tax_calculation_runs.id", ondelete="CASCADE"), index=True)
+    new_regime_run_id: Mapped[str] = mapped_column(ForeignKey("tax_calculation_runs.id", ondelete="CASCADE"), index=True)
+    old_regime_tax: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    new_regime_tax: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    difference_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
+    lower_tax_regime: Mapped[CalculationRegime | None] = mapped_column(Enum(CalculationRegime))
+    status: Mapped[CalculationStatus] = mapped_column(Enum(CalculationStatus))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
