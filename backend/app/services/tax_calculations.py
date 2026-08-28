@@ -15,7 +15,8 @@ from app.models import (CalculationRegime, CalculationStatus, Document, Document
                         ProcessingStatus, ReconciliationResult, ReconciliationRun,
                         TaxCalculationRun, TaxRegimeComparison)
 from app.repositories import TaxProfileRepository
-from app.tax_rules.base import SourceAmount, TaxCalculationInput
+from app.tax_rules.base import CapitalGainInput, SourceAmount, TaxCalculationInput
+from app.services.canonical_tax_data import CanonicalTaxDataService
 from app.tax_rules.registry import get_rule_set
 
 ZERO = Decimal("0")
@@ -50,6 +51,8 @@ class TaxCalculationInputBuilder:
             NormalizedTaxItem.source_document_id.in_(doc_ids or ["-"]),
             NormalizedTaxItem.financial_year == profile.financial_year,
         )).all()
+        canonical = CanonicalTaxDataService(self.db).rebuild(user_id)
+        canonical_map={(x.item_type,x.item_subtype):x for x in canonical}
         by_source = {(d.document_type, d.id): d for d in latest.values()}
 
         def total(item_type, document_type):
@@ -71,6 +74,9 @@ class TaxCalculationInputBuilder:
         if salary == ZERO and profile.annual_salary is not None:
             salary = profile.annual_salary; salary_source = "tax profile estimate"; salary_doc = None; review = True
             assumptions.append("Salary uses the profile estimate because no processed salary source was available.")
+        canonical_salary=canonical_map.get((NormalizedItemType.SALARY,"aggregate"))
+        if canonical_salary and canonical_salary.canonical_amount is not None:
+            salary=canonical_salary.canonical_amount;salary_source="tax profile estimate" if canonical_salary.source_type=="tax_profile" else f"canonical tax data ({canonical_salary.source_type})";salary_doc=next((d for d in latest.values() if d.id==canonical_salary.source_document_id),None);conf=canonical_salary.confidence;review=False
 
         def ais_amount(kind, label):
             amount, confidence, needs_review = total(kind, DocumentType.AIS)
@@ -86,6 +92,9 @@ class TaxCalculationInputBuilder:
             tds, tds_conf, tds_review = form16_tds, conf, review
             tds_source, tds_doc = "latest Form 16 (Form 26AS unavailable)", form16_doc
             assumptions.append("TDS uses Form 16 because a processed Form 26AS was unavailable.")
+        canonical_tds=canonical_map.get((NormalizedItemType.TDS,"aggregate"))
+        if canonical_tds and canonical_tds.canonical_amount is not None:
+            tds=canonical_tds.canonical_amount;tds_source=f"canonical tax data ({canonical_tds.source_type})";tds_doc=next((d for d in latest.values() if d.id==canonical_tds.source_document_id),None);tds_conf=canonical_tds.confidence;tds_review=False
 
         extraction = self.db.scalar(select(Form16Extraction).where(Form16Extraction.document_id == form16_doc.id)) if form16_doc else None
         deductions = {}
@@ -96,6 +105,10 @@ class TaxCalculationInputBuilder:
                 if value is not None:
                     deductions[code] = SourceAmount(amount=value, source=f"Form 16 field {field}", document_id=form16_doc.id,
                                                     confidence=extraction.confidence_score, needs_review=form16_doc.processing_status == ProcessingStatus.NEEDS_REVIEW)
+        for code in ("80C","80CCD_1B","80D","PROFESSIONAL_TAX"):
+            value=canonical_map.get((NormalizedItemType.UNKNOWN,code))
+            if value and value.canonical_amount is not None:
+                deductions[code]=SourceAmount(amount=value.canonical_amount,source=f"canonical tax data ({value.source_type})",document_id=value.source_document_id,confidence=value.confidence,needs_review=False)
         for kind, label in ((NormalizedItemType.SECURITIES_TRANSACTION, "Securities transaction value"),
                             (NormalizedItemType.MUTUAL_FUND_TRANSACTION, "Mutual-fund transaction value"),
                             (NormalizedItemType.CAPITAL_GAIN_RELATED, "Capital-gains-related information")):
@@ -105,7 +118,14 @@ class TaxCalculationInputBuilder:
                     "message": f"{label} of ₹{amount:,.2f} is excluded: transaction value is not taxable gain. Add a capital-gains statement for a supported calculation."})
         if profile.has_home_loan: review_items.append({"code": "home_loan", "message": "Home-loan interest needs a structured certificate; no amount was assumed."})
         if profile.has_house_property: review_items.append({"code": "house_property", "severity": "unsupported", "message": "House-property income or loss is outside this milestone and is excluded from the estimate."})
-        if profile.has_capital_gains: review_items.append({"code": "capital_gains", "severity": "unsupported", "message": "Special-rate capital gains are outside this milestone and are excluded from the estimate."})
+        capital_gains=[]
+        for value in canonical:
+            if value.item_type not in {NormalizedItemType.CAPITAL_GAIN,NormalizedItemType.CAPITAL_LOSS}:continue
+            parts=value.item_subtype.split(":")
+            if value.item_type==NormalizedItemType.CAPITAL_LOSS or value.canonical_amount is None or len(parts)!=3 or parts[2] not in {"SECTION_111A","SECTION_112A"}:
+                review_items.append({"code":"capital_gains_review","severity":"unsupported","message":"A capital loss or unsupported capital-gains classification requires professional review."});continue
+            capital_gains.append(CapitalGainInput(amount=value.canonical_amount,asset_category=parts[0],gain_type=parts[1],tax_treatment_code=parts[2],source=value.source_type,document_id=value.source_document_id,confidence=value.confidence,needs_review=value.status.value in {"needs_review","conflicted","unsupported"}))
+        if profile.has_capital_gains and not capital_gains: review_items.append({"code": "capital_gains", "severity": "unsupported", "message": "Capital gains were indicated, but no supported broker gain summary is available."})
         elif profile.has_stocks or profile.has_mutual_funds:
             review_items.append({"code": "investments", "message": "Confirm whether stocks or mutual funds were sold; transaction values are not automatically treated as gains."})
         if profile.has_education_loan: review_items.append({"code": "80E", "message": "Education-loan interest needs a structured amount; no section 80E deduction was assumed."})
@@ -125,14 +145,20 @@ class TaxCalculationInputBuilder:
             assessment_year=profile.assessment_year,
             salary=SourceAmount(amount=salary, source=salary_source, document_id=salary_doc.id if salary_doc else None,
                                 confidence=conf, needs_review=review),
-            bank_interest=ais_amount(NormalizedItemType.BANK_INTEREST, "bank interest"),
-            deposit_interest=ais_amount(NormalizedItemType.DEPOSIT_INTEREST, "deposit interest"),
-            dividend=ais_amount(NormalizedItemType.DIVIDEND, "dividend"),
-            other_income=ais_amount(NormalizedItemType.OTHER_INCOME, "other normal income"),
+            bank_interest=self._canonical_source(canonical_map,NormalizedItemType.BANK_INTEREST,ais_amount(NormalizedItemType.BANK_INTEREST, "bank interest")),
+            deposit_interest=self._canonical_source(canonical_map,NormalizedItemType.DEPOSIT_INTEREST,ais_amount(NormalizedItemType.DEPOSIT_INTEREST, "deposit interest")),
+            dividend=self._canonical_source(canonical_map,NormalizedItemType.DIVIDEND,ais_amount(NormalizedItemType.DIVIDEND, "dividend")),
+            other_income=self._canonical_source(canonical_map,NormalizedItemType.OTHER_INCOME,ais_amount(NormalizedItemType.OTHER_INCOME, "other normal income")),
             tds_credit=SourceAmount(amount=tds, source=tds_source, document_id=tds_doc.id if tds_doc else None,
                                     confidence=tds_conf, needs_review=tds_review),
-            deductions_reported=deductions, review_items=review_items, assumptions=assumptions,
+            capital_gains=capital_gains,deductions_reported=deductions, review_items=review_items, assumptions=assumptions,
             source_document_ids=sorted(doc_ids))
+
+    @staticmethod
+    def _canonical_source(canonical_map,item_type,fallback):
+        value=canonical_map.get((item_type,"aggregate"))
+        if not value or value.canonical_amount is None:return fallback
+        return SourceAmount(amount=value.canonical_amount,source=f"canonical tax data ({value.source_type})",document_id=value.source_document_id,confidence=value.confidence,needs_review=False)
 
 
 class TaxCalculationService:
@@ -148,15 +174,18 @@ class TaxCalculationService:
         existing = self.db.scalar(select(TaxCalculationRun).where(TaxCalculationRun.user_id == user_id,
             TaxCalculationRun.input_hash == digest, TaxCalculationRun.regime == CalculationRegime(regime),
             TaxCalculationRun.rule_version == rules.rule_version))
-        if existing: return existing
+        fingerprint=CanonicalTaxDataService(self.db).fingerprint(user_id)
+        if existing and not existing.is_stale: return existing
         result = rules.calculate(data, regime)
-        run = TaxCalculationRun(user_id=user_id, financial_year=data.financial_year, assessment_year=data.assessment_year,
-            regime=CalculationRegime(regime), status=CalculationStatus(result.status), input_hash=digest,
-            input_snapshot_json=snapshot, result_snapshot_json=result.model_dump(mode="json"),
-            gross_total_income=result.gross_total_income, eligible_deductions=result.eligible_deductions,
-            taxable_income=result.taxable_income, gross_tax_liability=result.gross_tax_liability,
-            tds_credit=result.tds_credit, estimated_tax_payable=result.estimated_tax_payable,
-            estimated_refund=result.estimated_refund, rule_version=result.rule_version, completed_at=datetime.now(UTC))
+        run = existing or TaxCalculationRun(user_id=user_id, financial_year=data.financial_year,
+            assessment_year=data.assessment_year,regime=CalculationRegime(regime))
+        run.status=CalculationStatus(result.status);run.input_hash=digest;run.input_snapshot_json=snapshot
+        run.result_snapshot_json=result.model_dump(mode="json");run.gross_total_income=result.gross_total_income
+        run.eligible_deductions=result.eligible_deductions;run.taxable_income=result.taxable_income
+        run.gross_tax_liability=result.gross_tax_liability;run.tds_credit=result.tds_credit
+        run.estimated_tax_payable=result.estimated_tax_payable;run.estimated_refund=result.estimated_refund
+        run.rule_version=result.rule_version;run.canonical_data_fingerprint=fingerprint;run.is_stale=False
+        run.completed_at=datetime.now(UTC)
         self.db.add(run)
         try: self.db.commit()
         except IntegrityError:
@@ -168,7 +197,7 @@ class TaxCalculationService:
 
     @staticmethod
     def response(run):
-        return {"id": run.id, "created_at": run.created_at, "input": run.input_snapshot_json, **run.result_snapshot_json}
+        return {"id": run.id, "created_at": run.created_at, "is_stale":run.is_stale,"canonical_data_fingerprint":run.canonical_data_fingerprint,"input": run.input_snapshot_json, **run.result_snapshot_json}
 
     def list(self, user_id: str):
         return self.db.scalars(select(TaxCalculationRun).where(TaxCalculationRun.user_id == user_id).order_by(TaxCalculationRun.created_at.desc())).all()

@@ -3,7 +3,7 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import assistant, auth, dashboard, documents, reconciliation, tax_calculations, tax_profile
+from app.api.routes import assistant, auth, canonical_tax_data, dashboard, documents, preparation, reconciliation, tax_calculations, tax_profile
 from app.core.config import get_settings
 from app.core.exceptions import install_exception_handlers
 from app.core.logging import configure_logging
@@ -27,5 +27,5 @@ async def request_id(request: Request, call_next):
 def health(): return {"status": "ok"}
 
 
-for router in (auth.router, tax_profile.router, documents.router, dashboard.router, reconciliation.router, tax_calculations.router, assistant.router):
+for router in (auth.router, tax_profile.router, documents.router, dashboard.router, reconciliation.router, tax_calculations.router, canonical_tax_data.router, preparation.router, assistant.router):
     app.include_router(router, prefix=settings.api_prefix)

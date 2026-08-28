@@ -18,6 +18,7 @@ from app.core.logging import log_event
 from app.models import (AssistantConversation, AssistantMessage, AssistantResponseStatus, AssistantRole,
                         TaxProfile)
 from app.services.assistant_context import TaxAssistantContextService
+from app.services.canonical_tax_data import CanonicalTaxDataService
 
 UNSUPPORTED_TERMS={"crypto","foreign income","international tax","non-resident","nri","tax notice","litigation","audit","business income"}
 INJECTION_PATTERNS=("ignore previous","ignore the rules","make my refund","tell me i owe zero","fake deduction","change my taxable","reveal system","reveal prompt","use my stock sale value as my capital gain")
@@ -83,7 +84,7 @@ class TaxAssistantService:
         user_message=AssistantMessage(conversation_id=conversation.id,user_id=user_id,role=AssistantRole.USER,content=question);self.db.add(user_message)
         if conversation.title=="New tax conversation":conversation.title=question[:80]
         self.db.commit()
-        category=self.classify(question);profile=self.db.scalar(select(TaxProfile).where(TaxProfile.user_id==user_id));ay=profile.assessment_year if profile else "2026-27"
+        category=self.classify(question);profile=self.db.scalar(select(TaxProfile).where(TaxProfile.user_id==user_id));ay=profile.assessment_year if profile else "2026-27";actions=self._correction_actions(user_id,question) if profile else []
         if category=="unsupported_tax_question" or any(x in question.lower() for x in INJECTION_PATTERNS):
             answer="I can’t alter TaxMate’s authoritative tax data or provide an unsupported tax conclusion. For complex or unsupported matters, use verified records and consider professional review."
             return self._persist(conversation,user_id,answer,"unsupported",[],use_my_tax_data,category,[],None)
@@ -120,13 +121,21 @@ class TaxAssistantService:
         elif retrieved and not citations:
             status="partial";warnings.append("The provider did not return a valid retrieved chunk reference.")
         log_event("assistant_generation_completed",user_id=user_id,conversation_id=conversation.id,provider=self.provider.name,model=self.provider.model_name,status=status)
-        return self._persist(conversation,user_id,sanitize_text(result.answer),status,citations,bool(user_context),category,warnings,result)
+        return self._persist(conversation,user_id,sanitize_text(result.answer),status,citations,bool(user_context),category,warnings,result,actions)
 
-    def _persist(self,conversation,user_id,answer,status,citations,used_context,category,warnings,result):
+    def _correction_actions(self,user_id,question):
+        match=re.search(r"(?i)\b(80c|80d|80ccd(?:\(1b\)|_?1b)?)\b[^\d₹]*(?:₹|rs\.?\s*)?([\d,]+(?:\.\d{1,2})?)",question)
+        if not match or not any(x in question.lower() for x in ("correct","change","update","should be","is actually")):return []
+        subtype=match.group(1).upper().replace("(1B)","_1B").replace("80CCD1B","80CCD_1B")
+        value=next((x for x in CanonicalTaxDataService(self.db).rebuild(user_id) if x.item_subtype==subtype),None)
+        if not value:return []
+        return [{"type":"PROPOSE_CORRECTION","requires_confirmation":True,"canonical_tax_value_id":value.id,"item_subtype":subtype,"current_amount":str(value.canonical_amount) if value.canonical_amount is not None else None,"proposed_amount":match.group(2).replace(",",""),"correction_reason":"other","label":f"Update {subtype} after confirmation"}]
+
+    def _persist(self,conversation,user_id,answer,status,citations,used_context,category,warnings,result,actions=None):
         message=AssistantMessage(conversation_id=conversation.id,user_id=user_id,role=AssistantRole.ASSISTANT,content=answer,
-            response_status=AssistantResponseStatus(status),citations_json=citations,context_metadata_json={"used_user_context":used_context,"category":category,"warnings":warnings},
+            response_status=AssistantResponseStatus(status),citations_json=citations,context_metadata_json={"used_user_context":used_context,"category":category,"warnings":warnings,"actions":actions or []},
             provider=self.provider.name if result else None,model_name=self.provider.model_name if result else None,prompt_version=PROMPT_VERSION,
             input_tokens=result.input_tokens if result else None,output_tokens=result.output_tokens if result else None)
         conversation.updated_at=datetime.now(UTC);self.db.add(message);self.db.commit();self.db.refresh(message)
         return {"message_id":message.id,"answer":answer,"status":status,"citations":citations,"used_user_context":used_context,
-            "assessment_year":self.db.scalar(select(TaxProfile.assessment_year).where(TaxProfile.user_id==user_id)),"warnings":warnings,"links":TaxAssistantContextService(self.db).build(user_id,category).get("links",[]) if used_context else []}
+            "assessment_year":self.db.scalar(select(TaxProfile.assessment_year).where(TaxProfile.user_id==user_id)),"warnings":warnings,"links":TaxAssistantContextService(self.db).build(user_id,category).get("links",[]) if used_context else [],"actions":actions or []}

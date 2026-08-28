@@ -17,6 +17,17 @@ class SourceAmount(BaseModel):
     needs_review: bool = False
 
 
+class CapitalGainInput(BaseModel):
+    amount: Decimal
+    gain_type: Literal["short_term", "long_term"]
+    asset_category: str
+    tax_treatment_code: str
+    source: str
+    document_id: str | None = None
+    confidence: Decimal | None = None
+    needs_review: bool = False
+
+
 class TaxCalculationInput(BaseModel):
     user_id: str
     financial_year: str
@@ -28,6 +39,7 @@ class TaxCalculationInput(BaseModel):
     dividend: SourceAmount
     other_income: SourceAmount
     tds_credit: SourceAmount
+    capital_gains: list[CapitalGainInput] = Field(default_factory=list)
     deductions_reported: dict[str, SourceAmount] = Field(default_factory=dict)
     review_items: list[dict[str, Any]] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
@@ -69,6 +81,8 @@ class TaxCalculationResult(BaseModel):
     surcharge: Decimal
     cess: Decimal
     gross_tax_liability: Decimal
+    normal_income_tax: Decimal = ZERO
+    special_rate_tax: Decimal = ZERO
     tds_credit: Decimal
     estimated_tax_payable: Decimal
     estimated_refund: Decimal

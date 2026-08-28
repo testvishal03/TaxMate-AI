@@ -4,8 +4,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from app.models.entities import DocumentType, EmploymentType, ProcessingStatus, TaxRegime
-from app.tax_rules.base import DeductionEvaluation, SourceAmount, TaxTraceStep
+from app.models.entities import (CanonicalValueStatus, CorrectionReason, DocumentType, EmploymentType,
+                                 NormalizedItemType, ProcessingStatus, TaxRegime)
+from app.tax_rules.base import CapitalGainInput, DeductionEvaluation, SourceAmount, TaxTraceStep
 
 
 class ORMModel(BaseModel):
@@ -137,6 +138,40 @@ class ReadinessOut(BaseModel):
     disclaimer: str
 
 
+class CanonicalTaxValueOut(ORMModel):
+    id: str; financial_year: str; assessment_year: str; item_type: NormalizedItemType; item_subtype: str
+    canonical_amount: Decimal | None; amount_semantic: str; source_type: str; source_document_id: str | None
+    selection_reason: str; status: CanonicalValueStatus; confidence: Decimal; user_confirmed: bool
+    metadata_json: dict; updated_at: datetime
+
+
+class CanonicalConfirmRequest(BaseModel):
+    confirmed_amount: Decimal | None = Field(default=None,ge=0)
+    source_document_id: str | None = None
+
+
+class CanonicalCorrectionRequest(BaseModel):
+    corrected_amount: Decimal = Field(ge=0)
+    correction_reason: CorrectionReason
+    explanation: str | None = Field(default=None,max_length=500)
+    supporting_document_id: str | None = None
+
+
+class PreparationSessionOut(ORMModel):
+    id: str; financial_year: str; assessment_year: str; status: str; started_at: datetime; completed_at: datetime | None
+
+
+class PreparationRequirementOut(ORMModel):
+    id: str; requirement_type: str; requirement_code: str; title: str; description: str
+    priority: str; status: str; related_item_type: str | None; related_document_type: str | None
+    reason: str; metadata_json: dict; created_at: datetime; updated_at: datetime
+
+
+class PreparationSummaryOut(BaseModel):
+    session: PreparationSessionOut; requirements: list[PreparationRequirementOut]
+    next_action: PreparationRequirementOut | None; blocking_count: int; open_count: int; ready: bool
+
+
 class ReconciliationResultOut(ORMModel):
     id: str; item_type: str; item_subtype: str | None; primary_document_id: str | None; comparison_document_id: str | None
     primary_amount: Decimal | None; comparison_amount: Decimal | None; difference_amount: Decimal | None
@@ -156,6 +191,7 @@ class TaxCalculationInputOut(BaseModel):
     user_id: str; financial_year: str; assessment_year: str; taxpayer_category: str
     salary: SourceAmount; bank_interest: SourceAmount; deposit_interest: SourceAmount
     dividend: SourceAmount; other_income: SourceAmount; tds_credit: SourceAmount
+    capital_gains: list[CapitalGainInput]
     deductions_reported: dict[str, SourceAmount]; review_items: list[dict]
     assumptions: list[str]; source_document_ids: list[str]
 
@@ -166,16 +202,18 @@ class TaxCalculationOut(BaseModel):
     gross_total_income: Decimal; eligible_deductions: Decimal; taxable_income: Decimal
     tax_before_rebate: Decimal; rebate: Decimal; marginal_relief: Decimal
     tax_after_rebate: Decimal; surcharge: Decimal; cess: Decimal; gross_tax_liability: Decimal
+    normal_income_tax: Decimal; special_rate_tax: Decimal
     tds_credit: Decimal; estimated_tax_payable: Decimal; estimated_refund: Decimal
     deductions: list[DeductionEvaluation]; trace: list[TaxTraceStep]
     assumptions: list[str]; warnings: list[str]; source_document_ids: list[str]
-    disclaimer: str; input: TaxCalculationInputOut
+    disclaimer: str; input: TaxCalculationInputOut; is_stale: bool; canonical_data_fingerprint: str | None
 
 
 class TaxCalculationListItem(ORMModel):
     id: str; financial_year: str; assessment_year: str; regime: str; status: str
     taxable_income: Decimal; gross_tax_liability: Decimal; tds_credit: Decimal
     estimated_tax_payable: Decimal; estimated_refund: Decimal; rule_version: str; created_at: datetime
+    is_stale: bool = False
 
 
 class TaxComparisonOut(BaseModel):
@@ -200,7 +238,7 @@ class AssistantCitation(BaseModel):
 
 class AssistantAskResponse(BaseModel):
     message_id: str; answer: str; status: str; citations: list[AssistantCitation]
-    used_user_context: bool; assessment_year: str | None; warnings: list[str]; links: list[dict]
+    used_user_context: bool; assessment_year: str | None; warnings: list[str]; links: list[dict]; actions: list[dict] = Field(default_factory=list)
 
 
 class AssistantMessageOut(ORMModel):

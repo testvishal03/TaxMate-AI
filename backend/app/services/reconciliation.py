@@ -10,6 +10,7 @@ from app.models import (Document, DocumentType, NormalizedItemType, NormalizedTa
     ProcessingStatus, ReconciliationResult, ReconciliationRun, ReconciliationStatus, Severity)
 from app.repositories import TaxProfileRepository
 from app.utils.identity import organizations_match
+from app.services.canonical_tax_data import CanonicalTaxDataService
 
 ABSOLUTE_AMOUNT_TOLERANCE = Decimal("0.50")  # conservative rounding tolerance only
 
@@ -29,7 +30,8 @@ class TaxReconciliationService:
         ids=[latest[t].id for t in required]
         items=list(self.db.scalars(select(NormalizedTaxItem).where(NormalizedTaxItem.user_id==user_id,NormalizedTaxItem.source_document_id.in_(ids))))
         self.db.execute(delete(ReconciliationRun).where(ReconciliationRun.user_id==user_id,ReconciliationRun.financial_year==profile.financial_year))
-        run=ReconciliationRun(user_id=user_id,financial_year=profile.financial_year,assessment_year=profile.assessment_year,status="processing");self.db.add(run);self.db.flush()
+        fingerprint=CanonicalTaxDataService(self.db).fingerprint(user_id)
+        run=ReconciliationRun(user_id=user_id,financial_year=profile.financial_year,assessment_year=profile.assessment_year,status="processing",canonical_data_fingerprint=fingerprint,is_stale=False);self.db.add(run);self.db.flush()
         years={i.financial_year for i in items if i.financial_year}
         if years and years != {profile.financial_year}:
             self._add(run,NormalizedItemType.UNKNOWN,None,None,ReconciliationStatus.NOT_COMPARABLE,Severity.ERROR,"SOURCE_YEAR_MISMATCH",f"The processed documents do not all belong to financial year {profile.financial_year}. Their amounts were not compared.",True)

@@ -13,9 +13,10 @@ from app.core.logging import log_event
 from app.explanations import TaxExplanationService
 from app.models import (AISExtraction, AISTransaction, AmountSemantic, Document, DocumentExtractedField, DocumentType,
                         DocumentValidationResult, Form16Extraction, ProcessingStatus, Severity)
-from app.models import Form26ASExtraction, Form26ASTDSEntry, NormalizedItemType, NormalizedTaxItem
+from app.models import (CapitalGainsExtraction, CapitalGainsItem, Form26ASExtraction, Form26ASTDSEntry,
+                        NormalizedItemType, NormalizedTaxItem)
 from app.models.entities import MONEY_FIELDS
-from app.parsers import AISParser, Form16Parser, Form26ASParser
+from app.parsers import AISParser, CapitalGainsParser, Form16Parser, Form26ASParser
 from app.repositories import DocumentRepository
 from app.schemas import ExtractionOut
 from app.storage import LocalDocumentStorage
@@ -32,14 +33,14 @@ class DocumentService:
         settings = get_settings()
         safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(filename or "form16.pdf").name)[:255]
         if not safe_name.lower().endswith(".pdf") or content_type not in {"application/pdf", "application/x-pdf"}:
-            raise AppError("INVALID_DOCUMENT_TYPE", "Form 16 must be a PDF file.", 415)
+            raise AppError("INVALID_DOCUMENT_TYPE", "Tax documents must be uploaded as PDF files.", 415)
         if len(content) > settings.max_upload_size_mb * 1024 * 1024:
             raise AppError("DOCUMENT_TOO_LARGE", f"Maximum upload size is {settings.max_upload_size_mb} MB.", 413)
         if not content.startswith(b"%PDF-"):
             raise AppError("INVALID_PDF", "The uploaded file is not a valid PDF.", 415)
         stored = f"{uuid.uuid4()}.pdf"
         path = self.storage.save(stored, content)
-        if document_type not in {DocumentType.FORM_16, DocumentType.AIS, DocumentType.FORM_26AS}:
+        if document_type not in {DocumentType.FORM_16, DocumentType.AIS, DocumentType.FORM_26AS, DocumentType.CAPITAL_GAINS_STATEMENT}:
             raise AppError("INVALID_DOCUMENT_TYPE", "This document type is not supported yet.", 422)
         document = Document(user_id=user_id, document_type=document_type, original_filename=safe_name, stored_filename=stored, file_path=str(path), mime_type="application/pdf", file_size=len(content))
         try:
@@ -67,6 +68,8 @@ class DocumentProcessingService(DocumentService):
             return self._process_ais(document, user_id)
         if document.document_type == DocumentType.FORM_26AS:
             return self._process_26as(document, user_id)
+        if document.document_type == DocumentType.CAPITAL_GAINS_STATEMENT:
+            return self._process_capital_gains(document, user_id)
         parser = Form16Parser(); document.processing_status = ProcessingStatus.PROCESSING; document.processing_error_code = None
         self.db.commit(); log_event("document_processing_started", user_id=user_id, document_id=document.id)
         try:
@@ -162,6 +165,28 @@ class DocumentProcessingService(DocumentService):
         except AppError:self.db.rollback();raise
         except Exception as exc:self.db.rollback();raise AppError("FORM26AS_PROCESSING_FAILED","We couldn't process this Form 26AS.",422) from exc
 
+    def _process_capital_gains(self, document: Document, user_id: str) -> Document:
+        try:
+            parser=CapitalGainsParser();prepared=self._prepare(document,parser)
+            if not prepared:return document
+            text,pages=prepared;result=parser.parse(text,pages)
+            if result.detection_confidence < .5:raise AppError("UNSUPPORTED_CAPITAL_GAINS_LAYOUT","This PDF does not appear to be a supported capital-gains summary.",422)
+            extraction=self.db.scalar(select(CapitalGainsExtraction).where(CapitalGainsExtraction.document_id==document.id))
+            if extraction:self.db.execute(delete(CapitalGainsItem).where(CapitalGainsItem.capital_gains_extraction_id==extraction.id))
+            else:extraction=CapitalGainsExtraction(document_id=document.id,user_id=user_id);self.db.add(extraction)
+            extraction.broker_name=result.broker_name;extraction.financial_year=result.financial_year;extraction.assessment_year=result.assessment_year;extraction.raw_text=text;extraction.raw_extraction_json={"parser":parser.VERSION};extraction.overall_confidence=Decimal(str(result.detection_confidence));self.db.flush();self._clear_normalized(document.id)
+            extraction.short_term_gain=sum((x.gain_amount or Decimal("0")) for x in result.items if x.gain_type.value=="short_term") or None
+            extraction.long_term_gain=sum((x.gain_amount or Decimal("0")) for x in result.items if x.gain_type.value=="long_term") or None
+            extraction.short_term_loss=sum((x.loss_amount or Decimal("0")) for x in result.items if x.gain_type.value=="short_term") or None
+            extraction.long_term_loss=sum((x.loss_amount or Decimal("0")) for x in result.items if x.gain_type.value=="long_term") or None
+            for item in result.items:
+                row=CapitalGainsItem(capital_gains_extraction_id=extraction.id,document_id=document.id,user_id=user_id,financial_year=result.financial_year,asset_category=item.asset_category,gain_type=item.gain_type,gain_amount=item.gain_amount,loss_amount=item.loss_amount,tax_treatment_code=item.tax_treatment_code,confidence=Decimal(str(item.confidence)),needs_review=item.needs_review,source_text=item.source_text,page_number=item.page_number,metadata_json={"parser":parser.VERSION});self.db.add(row);self.db.flush()
+                value=item.gain_amount if item.gain_amount is not None else item.loss_amount
+                self.db.add(NormalizedTaxItem(user_id=user_id,financial_year=result.financial_year,assessment_year=result.assessment_year,source_document_id=document.id,source_document_type=DocumentType.CAPITAL_GAINS_STATEMENT,source_extraction_id=extraction.id,source_record_id=row.id,item_type=NormalizedItemType.CAPITAL_GAIN if item.gain_amount is not None else NormalizedItemType.CAPITAL_LOSS,item_subtype=f"{item.asset_category.value}:{item.gain_type.value}:{item.tax_treatment_code}",source_name=result.broker_name,amount=value,amount_semantic=AmountSemantic.TAXABLE_GAIN if item.gain_amount is not None else AmountSemantic.CAPITAL_LOSS,confidence=Decimal(str(item.confidence)),needs_review=item.needs_review,metadata_json={"asset_category":item.asset_category.value,"gain_type":item.gain_type.value,"tax_treatment_code":item.tax_treatment_code}))
+            review=not result.items or any(x.needs_review for x in result.items);document.processing_status=ProcessingStatus.NEEDS_REVIEW if review else ProcessingStatus.PROCESSED;document.processed_at=datetime.now(UTC);self.db.commit();return document
+        except AppError:self.db.rollback();raise
+        except Exception as exc:self.db.rollback();raise AppError("CAPITAL_GAINS_PROCESSING_FAILED","We couldn't process this capital-gains statement.",422) from exc
+
     def extraction_response(self, document_id: str, user_id: str) -> ExtractionOut:
         document = self.get(document_id, user_id)
         if document.document_type == DocumentType.AIS:
@@ -172,6 +197,10 @@ class DocumentProcessingService(DocumentService):
             extraction=self.db.scalar(select(Form26ASExtraction).where(Form26ASExtraction.document_id==document.id))
             if not extraction: raise AppError("EXTRACTION_NOT_FOUND","Process this document before viewing extraction.",404)
             return {"kind":"FORM_26AS","document_id":document.id,"financial_year":extraction.financial_year,"assessment_year":extraction.assessment_year,"taxpayer_name":extraction.taxpayer_name,"taxpayer_pan_masked":mask_pan(extraction.taxpayer_pan_protected),"confidence_score":extraction.overall_confidence,"records":[{"id":x.id,"category":"tds","amount":x.tax_deposited if x.tax_deposited is not None else x.tax_deducted,"amount_semantic":"tax_deposited" if x.tax_deposited is not None else "tax_deducted","source_name":x.deductor_name,"source_identifier":mask_tan(x.deductor_tan),"confidence":x.confidence,"needs_review":x.needs_review,"source_text":x.source_text.replace(x.deductor_tan,mask_tan(x.deductor_tan) or "") if x.deductor_tan else x.source_text,"page_number":x.page_number} for x in extraction.tds_entries]}
+        if document.document_type == DocumentType.CAPITAL_GAINS_STATEMENT:
+            extraction=self.db.scalar(select(CapitalGainsExtraction).where(CapitalGainsExtraction.document_id==document.id))
+            if not extraction:raise AppError("EXTRACTION_NOT_FOUND","Process this document before viewing extraction.",404)
+            return {"kind":"CAPITAL_GAINS_STATEMENT","document_id":document.id,"financial_year":extraction.financial_year,"assessment_year":extraction.assessment_year,"broker_name":extraction.broker_name,"confidence_score":extraction.overall_confidence,"records":[{"id":x.id,"category":x.asset_category.value,"gain_type":x.gain_type.value,"amount":x.gain_amount if x.gain_amount is not None else x.loss_amount,"amount_semantic":"taxable_gain" if x.gain_amount is not None else "capital_loss","tax_treatment_code":x.tax_treatment_code,"confidence":x.confidence,"needs_review":x.needs_review,"source_text":x.source_text,"page_number":x.page_number} for x in extraction.items]}
         extraction = document.extraction
         if not extraction: raise AppError("EXTRACTION_NOT_FOUND", "Process this document before viewing extraction.", 404)
         values = {name: getattr(extraction, name) for name in MONEY_FIELDS}

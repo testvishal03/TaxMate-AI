@@ -33,6 +33,30 @@
       "tax_regime": "not_applicable",
       "topic": "form26as",
       "content": "# Form 26AS\nForm 26AS is a consolidated annual tax statement for a financial year. It includes tax deducted at source, tax collected at source, advance or self-assessment tax deposited, refunds and specified financial-transaction information, among other tax-credit details.\n\n# Tax credit mismatch\nThe official tax-credit mismatch facility compares TDS, TCS and challan amounts with Form 26AS. A mismatch should be reviewed against deductor and challan information. TaxMate reports the difference found between the available Form 16 aggregate and Form 26AS aggregate but does not decide that a conflicting document is legally correct."
+    },
+    {
+      "title": "TDS and Special Tax Rates",
+      "authority": "Income Tax Department, Government of India",
+      "source_type": "official_webpage",
+      "url": "https://www.incometaxindia.gov.in/w/tds-rates-1",
+      "assessment_year": "2026-27",
+      "financial_year": "2025-26",
+      "verified_at": "2026-08-28",
+      "tax_regime": "both",
+      "topic": "capital_gains",
+      "content": "# Listed-equity capital gains\nFor transfers on or after 23 July 2024, eligible short-term capital gains covered by section 111A are taxed at 20 percent. Eligible long-term capital gains covered by section 112A exceeding the aggregate threshold of ₹1,25,000 are taxed at 12.5 percent. Classification and statutory conditions must be established from a suitable gain statement; gross sale proceeds reported in AIS are not the gain. TaxMate supports only positively classified listed-equity gain summaries and sends losses or unknown asset classes for review."
+    },
+    {
+      "title": "ITR-2 Online Filing FAQ for AY 2026-27",
+      "authority": "Income Tax Department, Government of India",
+      "source_type": "faq",
+      "url": "https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/file-itr-2-online",
+      "assessment_year": "2026-27",
+      "financial_year": "2025-26",
+      "verified_at": "2026-08-28",
+      "tax_regime": "both",
+      "topic": "capital_gains",
+      "content": "# Capital-gains preparation\nITR-2 covers individuals and HUFs who do not have income from profits and gains of business or profession and may include capital gains. Capital-gains schedules require asset and transfer information appropriate to the category. TaxMate prepares and reviews source data only; it does not submit an ITR. Unsupported classifications, losses and incomplete records remain blocking review items."
     }
   ]
 }

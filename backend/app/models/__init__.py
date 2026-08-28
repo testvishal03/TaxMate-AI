@@ -9,6 +9,9 @@ from app.models.entities import CalculationRegime, CalculationStatus, TaxCalcula
 from app.models.entities import (AssistantConversation, AssistantMessage, AssistantResponseStatus, AssistantRole,
     KnowledgeChunk, KnowledgeDocument, KnowledgeEmbedding, KnowledgeProcessingStatus, KnowledgeSource,
     KnowledgeSourceType, KnowledgeTaxRegime, KnowledgeTopic)
+from app.models.entities import (CanonicalTaxValue, CanonicalValueStatus, TaxValueCorrection, CorrectionStatus, CorrectionReason,
+    PreparationSession, PreparationStatus, PreparationRequirement, PreparationAnswer, RequirementType, RequirementStatus,
+    RequirementPriority, CapitalGainsExtraction, CapitalGainsItem, CapitalAssetCategory, CapitalGainType, TaxDataAuditEvent)
 
 __all__ = ["User", "RefreshToken", "TaxProfile", "Document", "Form16Extraction",
            "DocumentExtractedField", "DocumentValidationResult", "DocumentType",
@@ -20,3 +23,7 @@ __all__ += ["CalculationRegime", "CalculationStatus", "TaxCalculationRun", "TaxR
 __all__ += ["KnowledgeSource", "KnowledgeDocument", "KnowledgeChunk", "KnowledgeEmbedding", "KnowledgeSourceType",
             "KnowledgeProcessingStatus", "KnowledgeTopic", "KnowledgeTaxRegime", "AssistantConversation",
             "AssistantMessage", "AssistantRole", "AssistantResponseStatus"]
+__all__ += ["CanonicalTaxValue","CanonicalValueStatus","TaxValueCorrection","CorrectionStatus","CorrectionReason",
+            "PreparationSession","PreparationStatus","PreparationRequirement","PreparationAnswer","RequirementType",
+            "RequirementStatus","RequirementPriority","CapitalGainsExtraction","CapitalGainsItem","CapitalAssetCategory",
+            "CapitalGainType","TaxDataAuditEvent"]

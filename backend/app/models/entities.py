@@ -67,14 +67,15 @@ class AISCategory(str, enum.Enum):
 
 class AmountSemantic(str, enum.Enum):
     INCOME = "income"; GROSS_TRANSACTION_VALUE = "gross_transaction_value"; TAX_DEDUCTED = "tax_deducted"
-    TAX_DEPOSITED = "tax_deposited"; INTEREST = "interest"; DIVIDEND = "dividend"; SALARY = "salary"; UNKNOWN = "unknown"
+    TAX_DEPOSITED = "tax_deposited"; INTEREST = "interest"; DIVIDEND = "dividend"; SALARY = "salary"
+    TAXABLE_GAIN = "taxable_gain"; CAPITAL_LOSS = "capital_loss"; UNKNOWN = "unknown"
 
 
 class NormalizedItemType(str, enum.Enum):
     SALARY = "salary"; TDS = "tds"; BANK_INTEREST = "bank_interest"; DEPOSIT_INTEREST = "deposit_interest"
     DIVIDEND = "dividend"; SECURITIES_TRANSACTION = "securities_transaction"; MUTUAL_FUND_TRANSACTION = "mutual_fund_transaction"
     HOUSE_PROPERTY_RELATED = "house_property_related"; CAPITAL_GAIN_RELATED = "capital_gain_related"
-    OTHER_INCOME = "other_income"; TAX_PAYMENT = "tax_payment"; UNKNOWN = "unknown"
+    CAPITAL_GAIN = "capital_gain"; CAPITAL_LOSS = "capital_loss"; OTHER_INCOME = "other_income"; TAX_PAYMENT = "tax_payment"; UNKNOWN = "unknown"
 
 
 class ReconciliationStatus(str, enum.Enum):
@@ -136,6 +137,48 @@ class AssistantRole(str, enum.Enum):
 class AssistantResponseStatus(str, enum.Enum):
     GROUNDED = "grounded"; PARTIAL = "partial"; KNOWLEDGE_GAP = "knowledge_gap"
     UNSUPPORTED = "unsupported"; PROVIDER_ERROR = "provider_error"
+
+
+class CanonicalValueStatus(str, enum.Enum):
+    SYSTEM_SELECTED="system_selected"; USER_CONFIRMED="user_confirmed"; USER_CORRECTED="user_corrected"
+    NEEDS_REVIEW="needs_review"; CONFLICTED="conflicted"; UNSUPPORTED="unsupported"
+
+
+class CorrectionStatus(str, enum.Enum):
+    SUBMITTED="submitted"; ACCEPTED="accepted"; REJECTED="rejected"; SUPERSEDED="superseded"
+
+
+class CorrectionReason(str, enum.Enum):
+    PARSER_ERROR="parser_error"; WRONG_SOURCE_SELECTED="wrong_source_selected"; UPDATED_DOCUMENT="updated_document"
+    USER_VERIFIED_DOCUMENT="user_verified_document"; DUPLICATE_INFORMATION="duplicate_information"
+    INCORRECT_CATEGORY="incorrect_category"; OTHER="other"
+
+
+class RequirementType(str, enum.Enum):
+    MISSING_DOCUMENT="missing_document"; MISSING_VALUE="missing_value"; CONFIRMATION_REQUIRED="confirmation_required"
+    CORRECTION_REQUIRED="correction_required"; UNSUPPORTED_INCOME="unsupported_income"; CAPITAL_GAINS_INFORMATION="capital_gains_information"
+    RECONCILIATION_ISSUE="reconciliation_issue"; CALCULATION_ISSUE="calculation_issue"; PROFILE_QUESTION="profile_question"; OTHER="other"
+
+
+class RequirementStatus(str, enum.Enum):
+    OPEN="open"; RESOLVED="resolved"; DISMISSED="dismissed"; NOT_APPLICABLE="not_applicable"
+
+
+class RequirementPriority(str, enum.Enum):
+    LOW="low"; MEDIUM="medium"; HIGH="high"; BLOCKING="blocking"
+
+
+class PreparationStatus(str, enum.Enum):
+    IN_PROGRESS="in_progress"; NEEDS_REVIEW="needs_review"; READY_FOR_NEXT_STAGE="ready_for_next_stage"; COMPLETED="completed"
+
+
+class CapitalAssetCategory(str, enum.Enum):
+    LISTED_EQUITY="listed_equity"; EQUITY_MUTUAL_FUND="equity_mutual_fund"; DEBT_MUTUAL_FUND="debt_mutual_fund"
+    OTHER_MUTUAL_FUND="other_mutual_fund"; OTHER_SECURITY="other_security"; UNKNOWN="unknown"
+
+
+class CapitalGainType(str, enum.Enum):
+    SHORT_TERM="short_term"; LONG_TERM="long_term"; UNKNOWN="unknown"
 
 
 class TimestampMixin:
@@ -366,6 +409,7 @@ class NormalizedTaxItem(TimestampMixin, Base):
 class ReconciliationRun(Base):
     __tablename__ = "reconciliation_runs"; __table_args__ = (Index("ix_rec_run_user_period", "user_id", "financial_year"), MYSQL_TABLE_ARGS)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id); user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    canonical_data_fingerprint: Mapped[str | None] = mapped_column(String(64), index=True); is_stale: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     financial_year: Mapped[str] = mapped_column(String(7)); assessment_year: Mapped[str] = mapped_column(String(7)); started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now()); completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True)); status: Mapped[str] = mapped_column(String(30)); result_count: Mapped[int] = mapped_column(Integer, default=0); warning_count: Mapped[int] = mapped_column(Integer, default=0); error_count: Mapped[int] = mapped_column(Integer, default=0); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     results: Mapped[list["ReconciliationResult"]] = relationship(cascade="all, delete-orphan")
 
@@ -403,6 +447,8 @@ class TaxCalculationRun(Base):
     estimated_tax_payable: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     estimated_refund: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     rule_version: Mapped[str] = mapped_column(String(50), index=True)
+    canonical_data_fingerprint: Mapped[str | None] = mapped_column(String(64), index=True)
+    is_stale: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -494,3 +540,67 @@ class AssistantMessage(Base):
     provider: Mapped[str | None] = mapped_column(String(50)); model_name: Mapped[str | None] = mapped_column(String(100)); prompt_version: Mapped[str | None] = mapped_column(String(50))
     input_tokens: Mapped[int | None] = mapped_column(Integer); output_tokens: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CanonicalTaxValue(TimestampMixin, Base):
+    __tablename__="canonical_tax_values"
+    __table_args__=(UniqueConstraint("user_id","financial_year","item_type","item_subtype",name="uq_canonical_user_period_item"),
+                    Index("ix_canonical_user_period_status","user_id","financial_year","status"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+    financial_year: Mapped[str]=mapped_column(String(7));assessment_year: Mapped[str]=mapped_column(String(7));item_type: Mapped[NormalizedItemType]=mapped_column(Enum(NormalizedItemType),index=True)
+    item_subtype: Mapped[str]=mapped_column(String(100),default="aggregate");canonical_amount: Mapped[Decimal | None]=mapped_column(Numeric(15,2));amount_semantic: Mapped[AmountSemantic]=mapped_column(Enum(AmountSemantic))
+    canonical_text_value: Mapped[str | None]=mapped_column(Text);source_type: Mapped[str]=mapped_column(String(50));source_document_id: Mapped[str | None]=mapped_column(ForeignKey("documents.id",ondelete="SET NULL"),index=True)
+    source_extraction_id: Mapped[str | None]=mapped_column(String(36));source_record_id: Mapped[str | None]=mapped_column(String(36));selection_reason: Mapped[str]=mapped_column(String(500))
+    status: Mapped[CanonicalValueStatus]=mapped_column(Enum(CanonicalValueStatus),index=True);confidence: Mapped[Decimal]=mapped_column(Numeric(5,4),default=0)
+    user_confirmed: Mapped[bool]=mapped_column(Boolean,default=False);metadata_json: Mapped[dict]=mapped_column(JSON,default=dict)
+    corrections: Mapped[list["TaxValueCorrection"]]=relationship(cascade="all, delete-orphan")
+
+
+class TaxValueCorrection(TimestampMixin, Base):
+    __tablename__="tax_value_corrections";__table_args__=(Index("ix_correction_user_status","user_id","status"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+    canonical_tax_value_id: Mapped[str]=mapped_column(ForeignKey("canonical_tax_values.id",ondelete="CASCADE"),index=True);original_value: Mapped[Decimal | None]=mapped_column(Numeric(15,2));corrected_value: Mapped[Decimal | None]=mapped_column(Numeric(15,2))
+    original_text_value: Mapped[str | None]=mapped_column(Text);corrected_text_value: Mapped[str | None]=mapped_column(Text);correction_reason: Mapped[CorrectionReason]=mapped_column(Enum(CorrectionReason))
+    explanation: Mapped[str | None]=mapped_column(String(500));supporting_document_id: Mapped[str | None]=mapped_column(ForeignKey("documents.id",ondelete="SET NULL"),index=True)
+    status: Mapped[CorrectionStatus]=mapped_column(Enum(CorrectionStatus),index=True)
+
+
+class PreparationSession(TimestampMixin, Base):
+    __tablename__="preparation_sessions";__table_args__=(Index("ix_preparation_user_period","user_id","financial_year","status"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+    financial_year: Mapped[str]=mapped_column(String(7));assessment_year: Mapped[str]=mapped_column(String(7));status: Mapped[PreparationStatus]=mapped_column(Enum(PreparationStatus),index=True)
+    started_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now());completed_at: Mapped[datetime | None]=mapped_column(DateTime(timezone=True));metadata_json: Mapped[dict]=mapped_column(JSON,default=dict)
+
+
+class PreparationRequirement(TimestampMixin, Base):
+    __tablename__="preparation_requirements";__table_args__=(UniqueConstraint("user_id","financial_year","requirement_code",name="uq_requirement_user_period_code"),Index("ix_requirement_user_priority","user_id","status","priority"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+    financial_year: Mapped[str]=mapped_column(String(7));assessment_year: Mapped[str]=mapped_column(String(7));requirement_type: Mapped[RequirementType]=mapped_column(Enum(RequirementType));requirement_code: Mapped[str]=mapped_column(String(100))
+    title: Mapped[str]=mapped_column(String(200));description: Mapped[str]=mapped_column(Text);priority: Mapped[RequirementPriority]=mapped_column(Enum(RequirementPriority),index=True);status: Mapped[RequirementStatus]=mapped_column(Enum(RequirementStatus),index=True)
+    related_item_type: Mapped[NormalizedItemType | None]=mapped_column(Enum(NormalizedItemType));related_document_type: Mapped[DocumentType | None]=mapped_column(Enum(DocumentType));reason: Mapped[str]=mapped_column(String(500));metadata_json: Mapped[dict]=mapped_column(JSON,default=dict);resolved_at: Mapped[datetime | None]=mapped_column(DateTime(timezone=True))
+
+
+class PreparationAnswer(TimestampMixin, Base):
+    __tablename__="preparation_answers";__table_args__=(UniqueConstraint("preparation_session_id","question_code",name="uq_preparation_answer_question"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);preparation_session_id: Mapped[str]=mapped_column(ForeignKey("preparation_sessions.id",ondelete="CASCADE"),index=True);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+    question_code: Mapped[str]=mapped_column(String(100));answer_type: Mapped[str]=mapped_column(String(30));answer_value_json: Mapped[dict]=mapped_column(JSON);status: Mapped[str]=mapped_column(String(30))
+
+
+class CapitalGainsExtraction(TimestampMixin, Base):
+    __tablename__="capital_gains_extractions";__table_args__=MYSQL_TABLE_ARGS
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);document_id: Mapped[str]=mapped_column(ForeignKey("documents.id",ondelete="CASCADE"),unique=True);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+    broker_name: Mapped[str | None]=mapped_column(String(200));financial_year: Mapped[str | None]=mapped_column(String(7),index=True);assessment_year: Mapped[str | None]=mapped_column(String(7),index=True)
+    short_term_gain: Mapped[Decimal | None]=mapped_column(Numeric(15,2));long_term_gain: Mapped[Decimal | None]=mapped_column(Numeric(15,2));short_term_loss: Mapped[Decimal | None]=mapped_column(Numeric(15,2));long_term_loss: Mapped[Decimal | None]=mapped_column(Numeric(15,2))
+    overall_confidence: Mapped[Decimal]=mapped_column(Numeric(5,4),default=0);raw_extraction_json: Mapped[dict]=mapped_column(JSON,default=dict);raw_text: Mapped[str | None]=mapped_column(Text)
+    items: Mapped[list["CapitalGainsItem"]]=relationship(cascade="all, delete-orphan")
+
+
+class CapitalGainsItem(TimestampMixin, Base):
+    __tablename__="capital_gains_items";__table_args__=(Index("ix_capital_item_user_year","user_id","financial_year","asset_category"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);capital_gains_extraction_id: Mapped[str]=mapped_column(ForeignKey("capital_gains_extractions.id",ondelete="CASCADE"),index=True);document_id: Mapped[str]=mapped_column(ForeignKey("documents.id",ondelete="CASCADE"),index=True);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True)
+    financial_year: Mapped[str | None]=mapped_column(String(7));asset_category: Mapped[CapitalAssetCategory]=mapped_column(Enum(CapitalAssetCategory));gain_type: Mapped[CapitalGainType]=mapped_column(Enum(CapitalGainType));gross_sale_value: Mapped[Decimal | None]=mapped_column(Numeric(15,2));cost_basis: Mapped[Decimal | None]=mapped_column(Numeric(15,2));gain_amount: Mapped[Decimal | None]=mapped_column(Numeric(15,2));loss_amount: Mapped[Decimal | None]=mapped_column(Numeric(15,2));tax_treatment_code: Mapped[str]=mapped_column(String(50));confidence: Mapped[Decimal]=mapped_column(Numeric(5,4));needs_review: Mapped[bool]=mapped_column(Boolean,default=False);source_text: Mapped[str | None]=mapped_column(Text);page_number: Mapped[int | None]=mapped_column(Integer);metadata_json: Mapped[dict]=mapped_column(JSON,default=dict)
+
+
+class TaxDataAuditEvent(Base):
+    __tablename__="tax_data_audit_events";__table_args__=(Index("ix_tax_audit_user_created","user_id","created_at"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True);event_type: Mapped[str]=mapped_column(String(100),index=True);entity_type: Mapped[str]=mapped_column(String(100));entity_id: Mapped[str]=mapped_column(String(36),index=True);before_json: Mapped[dict]=mapped_column(JSON,default=dict);after_json: Mapped[dict]=mapped_column(JSON,default=dict);reason: Mapped[str | None]=mapped_column(String(500));created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
