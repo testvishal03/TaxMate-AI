@@ -1,0 +1,38 @@
+{
+  "sources": [
+    {
+      "title": "Salaried Individuals for AY 2026-27",
+      "authority": "Income Tax Department, Government of India",
+      "source_type": "official_webpage",
+      "url": "https://www.incometax.gov.in/iec/foportal/help/individual/return-applicable-1?fromCampaign=true",
+      "assessment_year": "2026-27",
+      "financial_year": "2025-26",
+      "verified_at": "2026-08-28",
+      "tax_regime": "both",
+      "topic": "section_80c",
+      "content": "# Form 16\nForm 16 is the certificate of tax deducted at source on salary under section 203. It is provided by an employer to an employee at the end of the financial year and contains employee income, deductions or exemptions, and tax deducted at source for computing tax payable or refundable.\n\n# Section 80C and related deductions\nFor AY 2026-27, the combined old-regime limit for eligible payments under sections 80C, 80CCC and 80CCD(1) is ₹1,50,000. Listed eligible payments include life-insurance premium, provident fund, tuition fees, National Savings Certificate and eligible housing-loan principal. Section 80CCD(1B) has a separate ₹50,000 limit for eligible contributions to the Central Government pension scheme. Eligibility needs supporting details and evidence; merely having a product or loan does not establish a deduction.\n\n# Section 80D\nThe old-regime deduction for eligible health-insurance premium and preventive health check-up for self, spouse or dependent children is generally limited to ₹25,000, or ₹50,000 where an insured person is a senior citizen. Separate conditions apply for parents.\n\n# Old and new regimes\nThe new tax regime under section 115BAC is the default regime. Many Chapter VI-A deductions, including sections 80C, 80CCD(1B) and 80D, are not available in the new regime. TaxMate keeps regime-specific deductions in deterministic rule code; this knowledge text only explains those saved results."
+    },
+    {
+      "title": "FAQs on AIS — Annual Information Statement",
+      "authority": "Income Tax Department, Government of India",
+      "source_type": "faq",
+      "url": "https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/ais%20-%20annual%20information%20statement-faqs",
+      "assessment_year": null,
+      "verified_at": "2026-08-28",
+      "tax_regime": "not_applicable",
+      "topic": "ais",
+      "content": "# Annual Information Statement\nThe Annual Information Statement, or AIS, gives a taxpayer a comprehensive view of reported information and provides a way to submit feedback. It is intended to display information before filing and support easier prefilling and voluntary compliance.\n\n# Reviewing AIS information\nAIS can contain information reported by different sources, including interest and financial transactions. Reported transaction value is information to review; it is not automatically the taxable income or capital gain. Taxpayers should review the information and submit feedback through the official facility where information is incorrect."
+    },
+    {
+      "title": "Tax Credit Mismatch FAQs",
+      "authority": "Income Tax Department, Government of India",
+      "source_type": "faq",
+      "url": "https://www.incometax.gov.in/iec/foportal/node/11487",
+      "assessment_year": null,
+      "verified_at": "2026-08-28",
+      "tax_regime": "not_applicable",
+      "topic": "form26as",
+      "content": "# Form 26AS\nForm 26AS is a consolidated annual tax statement for a financial year. It includes tax deducted at source, tax collected at source, advance or self-assessment tax deposited, refunds and specified financial-transaction information, among other tax-credit details.\n\n# Tax credit mismatch\nThe official tax-credit mismatch facility compares TDS, TCS and challan amounts with Form 26AS. A mismatch should be reviewed against deductor and challan information. TaxMate reports the difference found between the available Form 16 aggregate and Form 26AS aggregate but does not decide that a conflicting document is legally correct."
+    }
+  ]
+}

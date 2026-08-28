@@ -97,6 +97,47 @@ class CalculationStatus(str, enum.Enum):
     FAILED = "failed"
 
 
+class KnowledgeSourceType(str, enum.Enum):
+    OFFICIAL_WEBPAGE = "official_webpage"
+    OFFICIAL_PDF = "official_pdf"
+    NOTIFICATION = "notification"
+    CIRCULAR = "circular"
+    FAQ = "faq"
+    ITR_INSTRUCTION = "itr_instruction"
+    RULE_REFERENCE = "rule_reference"
+    MANUAL = "manual"
+
+
+class KnowledgeProcessingStatus(str, enum.Enum):
+    PENDING = "pending"
+    PROCESSED = "processed"
+    FAILED = "failed"
+    SUPERSEDED = "superseded"
+
+
+class KnowledgeTopic(str, enum.Enum):
+    FORM16 = "form16"; AIS = "ais"; FORM26AS = "form26as"; TDS = "tds"; SALARY = "salary"
+    STANDARD_DEDUCTION = "standard_deduction"; SECTION_80C = "section_80c"; SECTION_80D = "section_80d"
+    SECTION_80CCD = "section_80ccd"; SECTION_80E = "section_80e"; HOME_LOAN = "home_loan"
+    LIFE_INSURANCE = "life_insurance"; HEALTH_INSURANCE = "health_insurance"; EDUCATION_LOAN = "education_loan"
+    NPS = "nps"; OLD_REGIME = "old_regime"; NEW_REGIME = "new_regime"; REBATE = "rebate"
+    CESS = "cess"; SURCHARGE = "surcharge"; ITR_FILING = "itr_filing"; CAPITAL_GAINS = "capital_gains"
+    REFUND = "refund"; TAX_PAYABLE = "tax_payable"; RECONCILIATION = "reconciliation"; OTHER = "other"
+
+
+class KnowledgeTaxRegime(str, enum.Enum):
+    OLD = "old"; NEW = "new"; BOTH = "both"; NOT_APPLICABLE = "not_applicable"
+
+
+class AssistantRole(str, enum.Enum):
+    USER = "user"; ASSISTANT = "assistant"
+
+
+class AssistantResponseStatus(str, enum.Enum):
+    GROUNDED = "grounded"; PARTIAL = "partial"; KNOWLEDGE_GAP = "knowledge_gap"
+    UNSUPPORTED = "unsupported"; PROVIDER_ERROR = "provider_error"
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -384,4 +425,72 @@ class TaxRegimeComparison(Base):
     difference_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2))
     lower_tax_regime: Mapped[CalculationRegime | None] = mapped_column(Enum(CalculationRegime))
     status: Mapped[CalculationStatus] = mapped_column(Enum(CalculationStatus))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class KnowledgeSource(TimestampMixin, Base):
+    __tablename__ = "knowledge_sources"
+    __table_args__ = (UniqueConstraint("url_hash", "assessment_year", name="uq_knowledge_source_url_hash_ay"), MYSQL_TABLE_ARGS)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    title: Mapped[str] = mapped_column(String(300)); authority: Mapped[str] = mapped_column(String(200), index=True)
+    source_type: Mapped[KnowledgeSourceType] = mapped_column(Enum(KnowledgeSourceType)); url: Mapped[str] = mapped_column(String(1000))
+    url_hash: Mapped[str] = mapped_column(String(64), index=True)
+    assessment_year: Mapped[str | None] = mapped_column(String(7), index=True); financial_year: Mapped[str | None] = mapped_column(String(7), index=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True)); verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    content_hash: Mapped[str] = mapped_column(String(64), index=True); is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    is_authoritative: Mapped[bool] = mapped_column(Boolean, default=True, index=True); metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    documents: Mapped[list["KnowledgeDocument"]] = relationship(cascade="all, delete-orphan")
+
+
+class KnowledgeDocument(TimestampMixin, Base):
+    __tablename__ = "knowledge_documents"
+    __table_args__ = (UniqueConstraint("source_id", "document_version", name="uq_knowledge_document_version"), MYSQL_TABLE_ARGS)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    source_id: Mapped[str] = mapped_column(ForeignKey("knowledge_sources.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(300)); raw_text: Mapped[str] = mapped_column(Text); normalized_text: Mapped[str] = mapped_column(Text)
+    document_version: Mapped[int] = mapped_column(Integer); content_hash: Mapped[str] = mapped_column(String(64), index=True)
+    processing_status: Mapped[KnowledgeProcessingStatus] = mapped_column(Enum(KnowledgeProcessingStatus), index=True)
+    chunks: Mapped[list["KnowledgeChunk"]] = relationship(cascade="all, delete-orphan")
+
+
+class KnowledgeChunk(Base):
+    __tablename__ = "knowledge_chunks"
+    __table_args__ = (UniqueConstraint("knowledge_document_id", "chunk_index", name="uq_knowledge_chunk_index"),
+                      Index("ix_knowledge_chunk_filters", "assessment_year", "tax_regime", "topic"), MYSQL_TABLE_ARGS)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    knowledge_document_id: Mapped[str] = mapped_column(ForeignKey("knowledge_documents.id", ondelete="CASCADE"), index=True)
+    source_id: Mapped[str] = mapped_column(ForeignKey("knowledge_sources.id", ondelete="CASCADE"), index=True)
+    chunk_index: Mapped[int] = mapped_column(Integer); content: Mapped[str] = mapped_column(Text); token_count: Mapped[int] = mapped_column(Integer)
+    assessment_year: Mapped[str | None] = mapped_column(String(7), index=True); tax_regime: Mapped[KnowledgeTaxRegime] = mapped_column(Enum(KnowledgeTaxRegime), index=True)
+    topic: Mapped[KnowledgeTopic] = mapped_column(Enum(KnowledgeTopic), index=True); section_heading: Mapped[str | None] = mapped_column(String(300))
+    page_number: Mapped[int | None] = mapped_column(Integer); content_hash: Mapped[str] = mapped_column(String(64), index=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    embedding: Mapped["KnowledgeEmbedding | None"] = relationship(cascade="all, delete-orphan", uselist=False)
+
+
+class KnowledgeEmbedding(Base):
+    __tablename__ = "knowledge_embeddings"; __table_args__ = MYSQL_TABLE_ARGS
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    chunk_id: Mapped[str] = mapped_column(ForeignKey("knowledge_chunks.id", ondelete="CASCADE"), unique=True)
+    provider: Mapped[str] = mapped_column(String(50)); model_name: Mapped[str] = mapped_column(String(100)); dimensions: Mapped[int] = mapped_column(Integer)
+    vector_json: Mapped[list] = mapped_column(JSON); created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AssistantConversation(TimestampMixin, Base):
+    __tablename__ = "assistant_conversations"; __table_args__ = (Index("ix_assistant_conversation_user_updated", "user_id", "updated_at"), MYSQL_TABLE_ARGS)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True); title: Mapped[str] = mapped_column(String(160))
+    messages: Mapped[list["AssistantMessage"]] = relationship(cascade="all, delete-orphan", order_by="AssistantMessage.created_at")
+
+
+class AssistantMessage(Base):
+    __tablename__ = "assistant_messages"; __table_args__ = (Index("ix_assistant_message_conversation_created", "conversation_id", "created_at"), MYSQL_TABLE_ARGS)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("assistant_conversations.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    role: Mapped[AssistantRole] = mapped_column(Enum(AssistantRole)); content: Mapped[str] = mapped_column(Text)
+    response_status: Mapped[AssistantResponseStatus | None] = mapped_column(Enum(AssistantResponseStatus))
+    citations_json: Mapped[list] = mapped_column(JSON, default=list); context_metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    provider: Mapped[str | None] = mapped_column(String(50)); model_name: Mapped[str | None] = mapped_column(String(100)); prompt_version: Mapped[str | None] = mapped_column(String(50))
+    input_tokens: Mapped[int | None] = mapped_column(Integer); output_tokens: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

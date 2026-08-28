@@ -182,3 +182,36 @@ class TaxComparisonOut(BaseModel):
     id: str; financial_year: str; assessment_year: str; status: str
     lower_tax_regime: str | None; difference_amount: Decimal; created_at: datetime
     old: TaxCalculationOut; new: TaxCalculationOut
+
+
+class AssistantConversationCreate(BaseModel):
+    title: str | None = Field(default=None, max_length=160)
+
+
+class AssistantAskRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+    use_my_tax_data: bool = True
+
+
+class AssistantCitation(BaseModel):
+    source_id: str; title: str; authority: str; url: str; assessment_year: str | None
+    section_heading: str | None; page_number: int | None; chunk_id: str
+
+
+class AssistantAskResponse(BaseModel):
+    message_id: str; answer: str; status: str; citations: list[AssistantCitation]
+    used_user_context: bool; assessment_year: str | None; warnings: list[str]; links: list[dict]
+
+
+class AssistantMessageOut(ORMModel):
+    id: str; role: str; content: str; response_status: str | None
+    citations_json: list; context_metadata_json: dict; model_name: str | None
+    prompt_version: str | None; created_at: datetime
+
+
+class AssistantConversationOut(ORMModel):
+    id: str; title: str; created_at: datetime; updated_at: datetime
+
+
+class AssistantConversationDetail(AssistantConversationOut):
+    messages: list[AssistantMessageOut]

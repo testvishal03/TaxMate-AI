@@ -1,10 +1,10 @@
 # TaxMate AI
 
-TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestones 1–3 cover profile creation, Form 16/AIS/Form 26AS extraction, reconciliation, and a traceable AY 2026–27 old-vs-new-regime estimate.
+TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestones 1–4 cover profile creation, Form 16/AIS/Form 26AS extraction, reconciliation, a traceable AY 2026–27 old-vs-new-regime estimate, and a cited conversational explanation layer backed by verified sources.
 
 It does **not** submit an ITR, guarantee correctness, or replace a Chartered Accountant. A lower-tax comparison is an estimate, not personalised tax advice.
 
-## Milestones 1–3
+## Milestones 1–4
 
 - Registration, login, protected APIs, short-lived access JWTs, hashed/rotating refresh-token sessions, logout and revocation
 - Tax questionnaire and one tax profile per user
@@ -25,6 +25,11 @@ It does **not** submit an ITR, guarantee correctness, or replace a Chartered Acc
 - Old/new slabs, standard deduction, supported Chapter VI-A caps, section 87A rebate, new-regime marginal relief, 4% cess, TDS and statutory rounding
 - Immutable, idempotent calculation snapshots and persisted regime comparisons
 - Calculation trail, deduction review, assumptions, warnings, payable/refund and comparison UI
+- Controlled, versioned ingestion of approved Income Tax Department sources
+- Assessment-year/regime/topic-filtered hybrid retrieval with locally reproducible embeddings
+- Grounded assistant conversations with validated citations and explicit user-context consent
+- Privacy-minimized prompts, prompt-injection boundaries, knowledge-gap behavior and numerical consistency checks
+- Optional OpenAI Responses provider plus a no-key extractive provider for local development and tests
 
 ## Architecture
 
@@ -40,18 +45,26 @@ FastAPI routes → services → repositories → SQLAlchemy → MySQL 8
 Document → extraction → normalized data → reconciliation → canonical input
                                                        → versioned tax rules
                                                        → persisted estimate + trace
+
+Verified manifest → versioned knowledge document → semantic chunks → embeddings
+                                                           ↓ filtered retrieval
+TaxMate result summary → sanitizer ────────────────────────→ assistant provider
+                                                           ↓
+                                              answer + validated citations
 ```
 
 Reconciliation and tax calculation always use the latest successfully processed document of each supported type. Older uploads remain auditable but are excluded from the current estimate. Securities and mutual-fund transaction values are review signals and are never counted as capital gains.
 
 The parser and authoritative arithmetic never call an LLM. Versioned rules live in `backend/app/tax_rules/`, isolated from routes, React, and parsing code.
 
+Milestone 4 does not make retrieval text part of the calculation engine. Knowledge explains configured rules; changing an ingested page cannot change a tax result.
+
 ## Repository
 
 ```text
 backend/app/
   api/ core/ models/ schemas/ repositories/ services/
-  parsers/ validators/ storage/ explanations/ tax_rules/ utils/
+  ai/ knowledge/ parsers/ validators/ storage/ explanations/ tax_rules/ utils/
 backend/alembic/versions/     # initial MySQL migration
 backend/tests/                # synthetic unit and integration tests
 frontend/src/
@@ -115,6 +128,18 @@ This starts FastAPI on `http://localhost:8000` and Vite on `http://localhost:517
 
 See `backend/.env.example`. Important settings include JWT expiry, all MySQL connection fields, upload directory, maximum upload size, and the allowed frontend origin. `.env` and uploaded files are ignored by Git.
 
+Milestone 4 settings include `AI_ENABLED`, `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, retrieval/history/token limits, rate limit, and provider timeout. The default `mock` LLM and `deterministic` embedding provider require no API key. To use OpenAI, set `LLM_PROVIDER=openai`, set an API key only in `backend/.env`, and choose a model available to your account. Never put provider keys in `VITE_*` variables or React code.
+
+After applying migrations, ingest the small approved source manifest:
+
+```powershell
+cd backend
+python -m app.cli.ingest_tax_knowledge
+python -m app.cli.check_tax_knowledge
+```
+
+The manifest is `backend/app/knowledge/sources/verified_sources.json`. Re-ingesting unchanged content is idempotent; changed content creates a new document version and supersedes the older version. Use `--force` only to rebuild chunks/embeddings after changing the ingestion algorithm. Runtime chat uses stored content and does not depend on government websites being available.
+
 ## API
 
 | Method | Endpoint | Purpose |
@@ -141,12 +166,17 @@ See `backend/.env.example`. Important settings include JWT expiry, all MySQL con
 | POST | `/api/tax-calculations/compare` | Run both regimes and persist comparison |
 | GET | `/api/tax-calculations/comparison/latest` | Latest comparison |
 | GET | `/api/tax-rules/{assessment_year}` | Rule scope, version and official sources |
+| GET | `/api/assistant/status` | Assistant availability and provider mode |
+| POST, GET | `/api/assistant/conversations` | Create/list owned conversations |
+| GET | `/api/assistant/conversations/{id}` | Owned conversation with messages |
+| POST | `/api/assistant/conversations/{id}/messages` | Ask with optional TaxMate context |
+| POST | `/api/assistant/ask` | Create a conversation and ask in one request |
 
 All tax-profile, document and dashboard endpoints require `Authorization: Bearer <access-token>`.
 
 ## MySQL schema
 
-The three migrations create sixteen InnoDB-compatible relational tables, including:
+The four migrations create twenty-two InnoDB-compatible relational tables, including:
 
 - `users`
 - `refresh_tokens`
@@ -160,6 +190,8 @@ The three migrations create sixteen InnoDB-compatible relational tables, includi
 - `normalized_tax_items`
 - `reconciliation_runs`, `reconciliation_results`
 - `tax_calculation_runs`, `tax_regime_comparisons`
+- `knowledge_sources`, `knowledge_documents`, `knowledge_chunks`, `knowledge_embeddings`
+- `assistant_conversations`, `assistant_messages`
 
 UUID strings are primary keys. Foreign keys use meaningful cascade behavior. Email, token hash, one-profile-per-user, one-extraction-per-document and one-field-name-per-document are unique. User/document, expiry, upload-time and validation lookup columns are indexed. Monetary columns are `DECIMAL(15,2)`; parser and validation metadata use MySQL JSON.
 
@@ -183,6 +215,16 @@ Milestone 3 supports AY 2026–27 normal-rate income for a resident salaried ind
 
 Inputs and outputs are JSON snapshots keyed by a SHA-256 input hash plus regime and rule version, so rerunning unchanged data returns the same record. Each result exposes slab steps, deduction decisions, assumptions, warnings and source-document IDs. Special-rate capital gains are excluded, and income above ₹50 lakh is explicitly `unsupported` because surcharge is outside this milestone.
 
+## Verified knowledge and grounded assistant
+
+The initial knowledge policy permits authoritative Income Tax Department/CBDT webpages, FAQs, notifications, circulars, official PDFs and ITR instructions. The checked-in manifest contains only three narrowly scoped official sources: the AY 2026–27 salaried-individual page, AIS FAQs and Tax Credit Mismatch/Form 26AS FAQs. This is useful starter coverage, not a comprehensive tax-law corpus.
+
+Controlled ingestion normalizes content, splits by headings and paragraphs, records content hashes and metadata, and stores embeddings separately from chunks. The default vector implementation remains inside MySQL and scans the small filtered corpus with cosine similarity plus exact section-keyword, authority, topic and year bonuses. Explicit knowledge for another assessment year is excluded; year-neutral definitions may supplement an exact-year query.
+
+The assistant classifies questions deterministically, retrieves verified chunks, optionally adds a minimal owned-user summary, sanitizes it, and calls a replaceable provider. The backend—not the model—maps returned chunk IDs to source records and URLs. Missing retrieval produces `knowledge_gap`; unsupported topics and override attempts produce `unsupported`; provider failure affects only explanations.
+
+The optional OpenAI integration uses the Responses API with structured JSON output and `store: false`. The built-in no-key provider is deliberately extractive: it summarizes only retrieved chunks and deterministic context. Neither provider can write tax-profile, reconciliation, or calculation records.
+
 ## Security and privacy
 
 - Argon2 password hashes; raw passwords and JWTs are never logged
@@ -191,9 +233,12 @@ Inputs and outputs are JSON snapshots keyed by a SHA-256 input hash plus regime 
 - Generated UUID storage names and canonical-path checks
 - Full PAN retained behind a specifically named protected field for future encryption-at-rest integration; only masked PAN leaves general APIs
 - Raw document text is stored for parsing/audit but never returned by dashboard APIs or written to normal logs
+- External providers receive no full name, email, PAN/TAN, JWT, password, raw tax-document text, extraction JSON, local file paths or refresh tokens
+- User context is opt-in per message and limited to the facts needed for the classified question
+- Retrieved content is explicitly treated as untrusted reference text and cannot override the system boundary
 - ORM-bound SQL parameters, restricted CORS, standardized safe errors and request identifiers
 
-Production deployments should add a secrets manager, encrypted storage/volumes, malware scanning, HTTPS-only transport, secure token delivery appropriate to the deployment, retention/deletion policies, backups and access auditing.
+External AI providers may receive sanitized contextual data when the user enables TaxMate context. TaxMate must not send PAN, passwords, JWTs, raw tax documents, or unnecessary personal data to a model provider. Production deployments should additionally use a secrets manager, encrypted storage/volumes, malware scanning, HTTPS-only transport, appropriate retention/deletion policies, backups, provider data-processing review and access auditing.
 
 ## Tests
 
@@ -204,7 +249,7 @@ cd backend
 python -m pytest -q
 ```
 
-Coverage includes parsing/reconciliation plus AY 2026–27 slab edges, old/new rebates, marginal relief, statutory deduction caps, TDS/refunds, section 288 rounding, securities-turnover exclusion, unsupported surcharge scope, ownership, calculation idempotency and regime-comparison APIs.
+Coverage includes earlier parsing/reconciliation/calculation behavior plus HTML/PDF normalization, semantic chunking, metadata propagation, idempotent versioning, exact-year/regime/topic retrieval, inactive-source exclusion, context privacy, ownership, validated/unknown citations, retrieval/provider failures, prompt injection, retrieved instruction isolation and numerical integrity.
 
 ## Known limitations
 
@@ -217,12 +262,17 @@ Coverage includes parsing/reconciliation plus AY 2026–27 slab edges, old/new r
 - Only AY 2026–27, normal-rate income, and resident salaried individuals below 60 are supported by the tax engine.
 - Special-rate capital gains, house-property computation, surcharge, senior-citizen rules, business income and advanced deductions are explicitly not calculated.
 - The lower estimated regime is a numeric comparison, not personalised advice. ITR generation and submission are not implemented.
+- Knowledge coverage depends on ingested approved sources; the initial three-source set is intentionally narrow.
+- AI explanations are not authoritative calculations and cannot override deterministic results.
+- Complex capital gains, crypto, foreign income, business income, notices, audits and litigation remain unsupported and may require professional review.
+- Provider availability affects only assistant explanations; AI-disabled mode leaves every earlier feature available.
+- Tax-rule changes still require versioned deterministic code changes, regardless of retrieved knowledge.
 - No LLM is used, and no ITR is generated or submitted.
 - Readiness is only a preparation indicator.
 
 ## Roadmap
 
-The recommended Milestone 4 is a cited tax knowledge base with retrieval-assisted explanations. Generated text must remain outside authoritative financial arithmetic.
+The recommended Milestone 5 is a conversational ITR-preparation workflow with missing-document guidance, explicit user corrections/review, and capital-gains-statement integration. Generated text must remain outside authoritative financial arithmetic.
 
 ## Disclaimer
 

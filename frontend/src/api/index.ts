@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { Document, Extraction, Readiness, ReconciliationSummary, TaxCalculation, TaxCalculationInput, TaxComparison, TaxProfile, Tokens, User } from '../types'
+import type { AssistantAnswer, AssistantConversation, AssistantStatus, Document, Extraction, Readiness, ReconciliationSummary, TaxCalculation, TaxCalculationInput, TaxComparison, TaxProfile, Tokens, User } from '../types'
 export const authApi = {
   register:(data:{full_name:string;email:string;password:string})=>api<User>('/auth/register',{method:'POST',body:JSON.stringify(data)}),
   login:(data:{email:string;password:string})=>api<Tokens>('/auth/login',{method:'POST',body:JSON.stringify(data)}),
@@ -20,4 +20,11 @@ export const taxCalculationsApi={
   run:(regime:'old'|'new')=>api<TaxCalculation>('/tax-calculations/run',{method:'POST',body:JSON.stringify({regime})}),
   compare:()=>api<TaxComparison>('/tax-calculations/compare',{method:'POST'}),
   latest:()=>api<TaxComparison>('/tax-calculations/comparison/latest')
+}
+export const assistantApi={
+  status:()=>api<AssistantStatus>('/assistant/status'),
+  conversations:()=>api<AssistantConversation[]>('/assistant/conversations'),
+  conversation:(id:string)=>api<AssistantConversation>(`/assistant/conversations/${id}`),
+  create:(title?:string)=>api<AssistantConversation>('/assistant/conversations',{method:'POST',body:JSON.stringify({title})}),
+  ask:(id:string,message:string,use_my_tax_data:boolean)=>api<AssistantAnswer>(`/assistant/conversations/${id}/messages`,{method:'POST',body:JSON.stringify({message,use_my_tax_data})})
 }
