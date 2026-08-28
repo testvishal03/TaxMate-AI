@@ -1,10 +1,10 @@
 # TaxMate AI
 
-TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestones 1–4 cover profile creation, Form 16/AIS/Form 26AS extraction, reconciliation, a traceable AY 2026–27 old-vs-new-regime estimate, and a cited conversational explanation layer backed by verified sources.
+TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestones 1–5 cover tax-document extraction, reconciliation, deterministic AY 2026–27 estimates, grounded explanations, and conversational ITR preparation with auditable corrections and limited listed-equity capital-gains support.
 
 It does **not** submit an ITR, guarantee correctness, or replace a Chartered Accountant. A lower-tax comparison is an estimate, not personalised tax advice.
 
-## Milestones 1–4
+## Milestones 1–5
 
 - Registration, login, protected APIs, short-lived access JWTs, hashed/rotating refresh-token sessions, logout and revocation
 - Tax questionnaire and one tax profile per user
@@ -30,6 +30,10 @@ It does **not** submit an ITR, guarantee correctness, or replace a Chartered Acc
 - Grounded assistant conversations with validated citations and explicit user-context consent
 - Privacy-minimized prompts, prompt-injection boundaries, knowledge-gap behavior and numerical consistency checks
 - Optional OpenAI Responses provider plus a no-key extractive provider for local development and tests
+- Canonical tax values with conflict review, confirmation/correction audit events, and stale-result tracking
+- Prioritized preparation sessions and a dedicated ITR Preparation UI
+- Broker capital-gains summary parsing and deliberately limited sections 111A/112A listed-equity calculations
+- Assistant correction proposals that require explicit user confirmation before any authoritative change
 
 ## Architecture
 
@@ -150,12 +154,17 @@ The manifest is `backend/app/knowledge/sources/verified_sources.json`. Re-ingest
 | POST | `/api/auth/logout` | Revoke refresh session |
 | GET | `/api/auth/me` | Current user |
 | GET, PUT | `/api/tax-profile` | Read/update tax profile |
-| POST | `/api/documents/upload` | Upload Form 16, AIS, or Form 26AS PDF |
+| POST | `/api/documents/upload` | Upload Form 16, AIS, Form 26AS, or capital-gains PDF |
 | GET | `/api/documents` | List owned documents |
 | GET, DELETE | `/api/documents/{id}` | Read/delete owned document |
 | POST | `/api/documents/{id}/process` | Idempotently parse and validate |
 | GET | `/api/documents/{id}/extraction` | Masked extraction and explanations |
 | GET | `/api/dashboard/readiness` | Deterministic preparation indicator |
+| GET, POST | `/api/itr-preparation`, `/api/itr-preparation/start` | Current/start preparation workflow |
+| GET | `/api/itr-preparation/requirements` | Prioritized preparation requirements |
+| GET | `/api/canonical-tax-data` | Canonical values, provenance and conflicts |
+| POST | `/api/canonical-tax-data/{id}/confirm` | Explicitly confirm a value/source |
+| POST | `/api/canonical-tax-data/{id}/correct` | Save an auditable correction |
 | POST | `/api/reconciliation/run` | Rebuild normalized cross-document checks idempotently |
 | GET | `/api/reconciliation`, `/api/reconciliation/summary` | Latest reconciliation run |
 | GET | `/api/reconciliation/{result_id}` | One owned result |
@@ -176,7 +185,7 @@ All tax-profile, document and dashboard endpoints require `Authorization: Bearer
 
 ## MySQL schema
 
-The four migrations create twenty-two InnoDB-compatible relational tables, including:
+The six migrations create thirty InnoDB-compatible relational tables, including:
 
 - `users`
 - `refresh_tokens`
@@ -192,6 +201,9 @@ The four migrations create twenty-two InnoDB-compatible relational tables, inclu
 - `tax_calculation_runs`, `tax_regime_comparisons`
 - `knowledge_sources`, `knowledge_documents`, `knowledge_chunks`, `knowledge_embeddings`
 - `assistant_conversations`, `assistant_messages`
+- `canonical_tax_values`, `tax_value_corrections`, `tax_data_audit_events`
+- `preparation_sessions`, `preparation_requirements`, `preparation_answers`
+- `capital_gains_extractions`, `capital_gains_items`
 
 UUID strings are primary keys. Foreign keys use meaningful cascade behavior. Email, token hash, one-profile-per-user, one-extraction-per-document and one-field-name-per-document are unique. User/document, expiry, upload-time and validation lookup columns are indexed. Monetary columns are `DECIMAL(15,2)`; parser and validation metadata use MySQL JSON.
 
@@ -213,7 +225,7 @@ The deterministic engine compares salary between Form 16 and AIS, compares aggre
 
 Milestone 3 supports AY 2026–27 normal-rate income for a resident salaried individual below 60. It includes salary, AIS bank/deposit interest, dividends and other normal income; uses Form 26AS for deposited TDS credit when available; and evaluates structured Form 16 values for 80C, 80CCD(1B), 80D and professional tax. Profile booleans never become monetary claims.
 
-Inputs and outputs are JSON snapshots keyed by a SHA-256 input hash plus regime and rule version, so rerunning unchanged data returns the same record. Each result exposes slab steps, deduction decisions, assumptions, warnings and source-document IDs. Special-rate capital gains are excluded, and income above ₹50 lakh is explicitly `unsupported` because surcharge is outside this milestone.
+Inputs and outputs are JSON snapshots keyed by a SHA-256 input hash plus regime and rule version. Supported broker-reported listed-equity STCG under section 111A is taxed at 20%, and supported section 112A LTCG at 12.5% above ₹1,25,000. Losses, unknown/mutual-fund classifications, basic-exemption adjustments and special-rate marginal-relief interactions are routed to review rather than approximated. Income above ₹50 lakh remains `unsupported` because surcharge is outside this milestone.
 
 ## Verified knowledge and grounded assistant
 
@@ -259,8 +271,8 @@ Coverage includes earlier parsing/reconciliation/calculation behavior plus HTML/
 - AIS and Form 26AS layouts vary; the current rule parsers target machine-readable label/row formats and will need more production fixtures.
 - AIS values do not automatically represent taxable income, and securities transaction values do not represent capital gains.
 - Multiple employers are stored and aggregation-safe, but advanced employer-record matching is limited to exact TAN and conservative normalized names.
-- Only AY 2026–27, normal-rate income, and resident salaried individuals below 60 are supported by the tax engine.
-- Special-rate capital gains, house-property computation, surcharge, senior-citizen rules, business income and advanced deductions are explicitly not calculated.
+- Only AY 2026–27 and resident salaried individuals below 60 are supported by the tax engine.
+- Capital losses, unknown or mutual-fund gain classifications, house-property computation, surcharge, senior-citizen rules, business income and advanced deductions are explicitly not calculated.
 - The lower estimated regime is a numeric comparison, not personalised advice. ITR generation and submission are not implemented.
 - Knowledge coverage depends on ingested approved sources; the initial three-source set is intentionally narrow.
 - AI explanations are not authoritative calculations and cannot override deterministic results.
@@ -269,10 +281,6 @@ Coverage includes earlier parsing/reconciliation/calculation behavior plus HTML/
 - Tax-rule changes still require versioned deterministic code changes, regardless of retrieved knowledge.
 - No LLM is used, and no ITR is generated or submitted.
 - Readiness is only a preparation indicator.
-
-## Roadmap
-
-The recommended Milestone 5 is a conversational ITR-preparation workflow with missing-document guidance, explicit user corrections/review, and capital-gains-statement integration. Generated text must remain outside authoritative financial arithmetic.
 
 ## Disclaimer
 
