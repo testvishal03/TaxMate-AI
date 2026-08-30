@@ -181,6 +181,22 @@ class CapitalGainType(str, enum.Enum):
     SHORT_TERM="short_term"; LONG_TERM="long_term"; UNKNOWN="unknown"
 
 
+class ITRFormType(str, enum.Enum):
+    ITR1="ITR-1"; ITR2="ITR-2"
+
+
+class ITRRecommendationStatus(str, enum.Enum):
+    RECOMMENDED="recommended"; NEEDS_REVIEW="needs_review"; UNSUPPORTED="unsupported"; BLOCKED="blocked"; STALE="stale"
+
+
+class ITRDraftStatus(str, enum.Enum):
+    INTERNAL_DRAFT="internal_draft"; NEEDS_REVIEW="needs_review"; UNSUPPORTED="unsupported"; STALE="stale"
+
+
+class ITRValidationSeverity(str, enum.Enum):
+    INFO="info"; WARNING="warning"; ERROR="error"; BLOCKING="blocking"
+
+
 class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -604,3 +620,23 @@ class CapitalGainsItem(TimestampMixin, Base):
 class TaxDataAuditEvent(Base):
     __tablename__="tax_data_audit_events";__table_args__=(Index("ix_tax_audit_user_created","user_id","created_at"),MYSQL_TABLE_ARGS)
     id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True);event_type: Mapped[str]=mapped_column(String(100),index=True);entity_type: Mapped[str]=mapped_column(String(100));entity_id: Mapped[str]=mapped_column(String(36),index=True);before_json: Mapped[dict]=mapped_column(JSON,default=dict);after_json: Mapped[dict]=mapped_column(JSON,default=dict);reason: Mapped[str | None]=mapped_column(String(500));created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
+
+
+class ITRFormRecommendation(TimestampMixin, Base):
+    __tablename__="itr_form_recommendations";__table_args__=(Index("ix_itr_recommendation_user_period","user_id","assessment_year","created_at"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True);financial_year: Mapped[str]=mapped_column(String(7));assessment_year: Mapped[str]=mapped_column(String(7),index=True)
+    recommended_form: Mapped[ITRFormType | None]=mapped_column(Enum(ITRFormType),index=True);status: Mapped[ITRRecommendationStatus]=mapped_column(Enum(ITRRecommendationStatus),index=True);eligibility_json: Mapped[dict]=mapped_column(JSON);profile_snapshot_json: Mapped[dict]=mapped_column(JSON)
+    primary_reason: Mapped[str]=mapped_column(String(500));reasons_json: Mapped[list]=mapped_column(JSON,default=list);blocking_reasons_json: Mapped[list]=mapped_column(JSON,default=list);warnings_json: Mapped[list]=mapped_column(JSON,default=list);rule_version: Mapped[str]=mapped_column(String(50),index=True);canonical_data_version: Mapped[str]=mapped_column(String(64),index=True);calculation_run_id: Mapped[str | None]=mapped_column(ForeignKey("tax_calculation_runs.id",ondelete="SET NULL"),index=True);is_stale: Mapped[bool]=mapped_column(Boolean,default=False,index=True)
+    drafts: Mapped[list["ITRDraft"]]=relationship(cascade="all, delete-orphan")
+
+
+class ITRDraft(TimestampMixin, Base):
+    __tablename__="itr_drafts";__table_args__=(Index("ix_itr_draft_user_period","user_id","assessment_year","created_at"),Index("ix_itr_draft_user_status","user_id","status","is_stale"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True);financial_year: Mapped[str]=mapped_column(String(7));assessment_year: Mapped[str]=mapped_column(String(7),index=True);form_type: Mapped[ITRFormType]=mapped_column(Enum(ITRFormType),index=True);status: Mapped[ITRDraftStatus]=mapped_column(Enum(ITRDraftStatus),index=True)
+    draft_json: Mapped[dict]=mapped_column(JSON);schema_version: Mapped[str]=mapped_column(String(100));schema_reference: Mapped[str | None]=mapped_column(String(1000));validation_status: Mapped[str]=mapped_column(String(30),index=True);canonical_data_version: Mapped[str]=mapped_column(String(64),index=True);source_fingerprint: Mapped[str]=mapped_column(String(64),index=True);calculation_run_id: Mapped[str]=mapped_column(ForeignKey("tax_calculation_runs.id",ondelete="RESTRICT"),index=True);recommendation_id: Mapped[str]=mapped_column(ForeignKey("itr_form_recommendations.id",ondelete="CASCADE"),index=True);rule_version: Mapped[str]=mapped_column(String(50));is_stale: Mapped[bool]=mapped_column(Boolean,default=False,index=True)
+    validations: Mapped[list["ITRDraftValidationResult"]]=relationship(cascade="all, delete-orphan")
+
+
+class ITRDraftValidationResult(Base):
+    __tablename__="itr_draft_validation_results";__table_args__=(Index("ix_itr_validation_draft_severity","draft_id","severity"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);draft_id: Mapped[str]=mapped_column(ForeignKey("itr_drafts.id",ondelete="CASCADE"),index=True);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True);severity: Mapped[ITRValidationSeverity]=mapped_column(Enum(ITRValidationSeverity),index=True);code: Mapped[str]=mapped_column(String(100),index=True);field_path: Mapped[str | None]=mapped_column(String(300));message: Mapped[str]=mapped_column(String(500));metadata_json: Mapped[dict]=mapped_column(JSON,default=dict);created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())

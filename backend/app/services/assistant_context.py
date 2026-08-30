@@ -6,6 +6,8 @@ from app.ai.sanitization import sanitize_ai_context
 from app.models import (Document, ReconciliationResult, ReconciliationRun, TaxCalculationRun,
                         TaxProfile, TaxRegimeComparison)
 from app.services.readiness import ReadinessService
+from app.services.itr_filing import ITRFormRecommendationService
+from app.models import ITRDraft
 
 
 def amount(value): return f"₹{Decimal(value):,.2f}"
@@ -54,4 +56,14 @@ class TaxAssistantContextService:
             if rec:
                 context["review_guidance"].append(f"Reconciliation has {rec.warning_count} warning(s) and {rec.error_count} error(s).")
             context["links"].extend([{"label":"View documents","path":"/documents"},{"label":"View reconciliation","path":"/reconciliation"}])
+        if category=="itr_filing_question" and profile:
+            try:
+                service=ITRFormRecommendationService(self.db);recommendation=service.evaluate(user_id);result=service.response(recommendation)
+                context["itr_form_recommendation"]={k:result[k] for k in ("recommended_form","status","primary_reason","eligibility_results","blocking_reasons","warnings","is_stale")}
+                context["answer_facts"].append(f"the deterministic ITR recommendation status is {result['status']}" + (f" and the current recommended form is {result['recommended_form']}." if result["recommended_form"] else "."))
+            except Exception:
+                context["review_guidance"].append("Complete preparation eligibility questions and a current tax calculation before relying on a form recommendation.")
+            draft=self.db.scalar(select(ITRDraft).where(ITRDraft.user_id==user_id).order_by(ITRDraft.created_at.desc()))
+            if draft:context["itr_draft"]={"id":draft.id,"form_type":draft.form_type.value,"status":draft.status.value,"validation_status":draft.validation_status,"is_stale":draft.is_stale,"portal_submission_ready":False}
+            context["links"].append({"label":"Open ITR filing","path":"/itr-filing"})
         return sanitize_ai_context(context)

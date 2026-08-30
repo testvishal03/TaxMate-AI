@@ -10,10 +10,12 @@ const statusStyle:Record<string,string>={grounded:'bg-emerald-50 text-emerald-80
 function ActionProposal({action,onApplied}:{action:AssistantAction;onApplied:()=>Promise<void>}){
   const [dismissed,setDismissed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
   if(dismissed)return null
+  if(action.type!=="PROPOSE_CORRECTION")return action.path?<Link className="mt-4 inline-flex rounded-xl bg-mint px-3 py-2 text-sm font-bold text-moss" to={action.path}>{action.label}</Link>:null
   async function confirmAction(){
+    if(!action.canonical_tax_value_id||!action.proposed_amount)return
     if(!confirm(`Update ${action.item_subtype} to ₹${Number(action.proposed_amount).toLocaleString('en-IN')}? This creates an audited correction and makes earlier calculations stale.`))return
     setBusy(true);setError('')
-    try{await canonicalApi.correct(action.canonical_tax_value_id,{corrected_amount:action.proposed_amount,correction_reason:action.correction_reason,explanation:'Confirmed from TaxMate Assistant proposal'});setDismissed(true);await onApplied()}
+    try{await canonicalApi.correct(action.canonical_tax_value_id,{corrected_amount:action.proposed_amount,correction_reason:action.correction_reason??'other',explanation:'Confirmed from TaxMate Assistant proposal'});setDismissed(true);await onApplied()}
     catch(e){setError(e instanceof Error?e.message:'Correction could not be saved')}
     finally{setBusy(false)}
   }

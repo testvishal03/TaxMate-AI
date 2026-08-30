@@ -57,6 +57,18 @@
       "tax_regime": "both",
       "topic": "capital_gains",
       "content": "# Capital-gains preparation\nITR-2 covers individuals and HUFs who do not have income from profits and gains of business or profession and may include capital gains. Capital-gains schedules require asset and transfer information appropriate to the category. TaxMate prepares and reviews source data only; it does not submit an ITR. Unsupported classifications, losses and incomplete records remain blocking review items."
+    },
+    {
+      "title": "ITR-1 Sahaj FAQs for AY 2026-27",
+      "authority": "Income Tax Department, Government of India",
+      "source_type": "faq",
+      "url": "https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/ITR1-FAQ?mobile-app=1",
+      "assessment_year": "2026-27",
+      "financial_year": "2025-26",
+      "verified_at": "2026-08-30",
+      "tax_regime": "both",
+      "topic": "itr_filing",
+      "content": "# ITR-1 eligibility for AY 2026-27\nITR-1 is for eligible resident individuals with total income up to ₹50 lakh from supported sources. AY 2026-27 permits section 112A long-term capital gain up to ₹1,25,000 and reporting of up to two house properties. Short-term capital gains, section 112A LTCG above ₹1,25,000, business or professional income, foreign assets or signing authority, foreign-source income, company-director status, unlisted-equity holdings, brought-forward or carry-forward losses, agricultural income above ₹5,000, section 194N TDS and deferred eligible-startup ESOP tax disqualify ITR-1. TaxMate asks for unknown facts instead of assuming they are absent."
     }
   ]
 }

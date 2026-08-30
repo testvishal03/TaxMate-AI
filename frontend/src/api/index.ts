@@ -1,5 +1,5 @@
-import { api } from './client'
-import type { AssistantAnswer, AssistantConversation, AssistantStatus, CanonicalTaxValue, Document, Extraction, PreparationSummary, Readiness, ReconciliationSummary, TaxCalculation, TaxCalculationInput, TaxComparison, TaxProfile, Tokens, User } from '../types'
+import { api,download } from './client'
+import type { AssistantAnswer, AssistantConversation, AssistantStatus, CanonicalTaxValue, Document, EligibilityQuestion, Extraction, ITRDraft, ITRFilingSummary, ITRRecommendation, PreparationSummary, Readiness, ReconciliationSummary, TaxCalculation, TaxCalculationInput, TaxComparison, TaxProfile, Tokens, User } from '../types'
 export const authApi = {
   register:(data:{full_name:string;email:string;password:string})=>api<User>('/auth/register',{method:'POST',body:JSON.stringify(data)}),
   login:(data:{email:string;password:string})=>api<Tokens>('/auth/login',{method:'POST',body:JSON.stringify(data)}),
@@ -14,7 +14,7 @@ export const documentsApi = {
   remove:(id:string)=>api<void>(`/documents/${id}`,{method:'DELETE'})
 }
 export const dashboardApi = { readiness:()=>api<Readiness>('/dashboard/readiness') }
-export const preparationApi={current:()=>api<PreparationSummary>('/itr-preparation'),start:()=>api<PreparationSummary>('/itr-preparation/start',{method:'POST'})}
+export const preparationApi={current:()=>api<PreparationSummary>('/itr-preparation'),start:()=>api<PreparationSummary>('/itr-preparation/start',{method:'POST'}),questions:()=>api<EligibilityQuestion[]>('/itr-preparation/eligibility-questions'),answer:(question_code:string,value:string|number)=>api('/itr-preparation/answers',{method:'POST',body:JSON.stringify({question_code,value})})}
 export const canonicalApi={list:()=>api<CanonicalTaxValue[]>('/canonical-tax-data'),confirm:(id:string,data:{confirmed_amount?:string;source_document_id?:string})=>api<CanonicalTaxValue>(`/canonical-tax-data/${id}/confirm`,{method:'POST',body:JSON.stringify(data)}),correct:(id:string,data:{corrected_amount:string;correction_reason:string;explanation?:string})=>api<CanonicalTaxValue>(`/canonical-tax-data/${id}/correct`,{method:'POST',body:JSON.stringify(data)})}
 export const reconciliationApi={run:()=>api<ReconciliationSummary>('/reconciliation/run',{method:'POST'}),summary:()=>api<ReconciliationSummary>('/reconciliation/summary')}
 export const taxCalculationsApi={
@@ -23,6 +23,7 @@ export const taxCalculationsApi={
   compare:()=>api<TaxComparison>('/tax-calculations/compare',{method:'POST'}),
   latest:()=>api<TaxComparison>('/tax-calculations/comparison/latest')
 }
+export const itrFilingApi={recommendation:()=>api<ITRRecommendation>('/itr/recommendation'),evaluate:()=>api<ITRRecommendation>('/itr/recommendation/evaluate',{method:'POST'}),summary:()=>api<ITRFilingSummary>('/itr/filing-summary'),generate:()=>api<ITRDraft>('/itr-drafts/generate',{method:'POST'}),drafts:()=>api<ITRDraft[]>('/itr-drafts'),draft:(id:string)=>api<ITRDraft>(`/itr-drafts/${id}`),validation:(id:string)=>api(`/itr-drafts/${id}/validation`),export:(id:string)=>download(`/itr-drafts/${id}/export`)}
 export const assistantApi={
   status:()=>api<AssistantStatus>('/assistant/status'),
   conversations:()=>api<AssistantConversation[]>('/assistant/conversations'),

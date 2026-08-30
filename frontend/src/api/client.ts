@@ -32,3 +32,11 @@ export async function api<T>(path:string, init:RequestInit = {}, retry=true):Pro
   return response.json() as Promise<T>
 }
 
+export async function download(path:string,retry=true):Promise<{blob:Blob;filename:string}> {
+  const headers=new Headers(),access=tokenStore.access();if(access)headers.set('Authorization',`Bearer ${access}`)
+  const response=await fetch(`${API_URL}${path}`,{headers})
+  if(response.status===401&&retry&&tokenStore.refresh()){refreshing??=refreshTokens().finally(()=>{refreshing=null});if(await refreshing)return download(path,false)}
+  if(!response.ok){const body=await response.json().catch(()=>null) as {error?:{code?:string;message?:string}}|null;throw new ApiError(body?.error?.code??'REQUEST_FAILED',body?.error?.message??'Download failed.',response.status)}
+  const disposition=response.headers.get('Content-Disposition')??'';const filename=/filename="?([^";]+)"?/.exec(disposition)?.[1]??'taxmate_itr_draft.json'
+  return {blob:await response.blob(),filename}
+}

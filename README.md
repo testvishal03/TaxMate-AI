@@ -1,10 +1,10 @@
 # TaxMate AI
 
-TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestones 1–5 cover tax-document extraction, reconciliation, deterministic AY 2026–27 estimates, grounded explanations, and conversational ITR preparation with auditable corrections and limited listed-equity capital-gains support.
+TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestones 1–6 cover reviewed tax data, deterministic AY 2026–27 calculations and ITR-1/ITR-2 recommendation, filing summaries, validated internal drafts, and safe JSON export.
 
 It does **not** submit an ITR, guarantee correctness, or replace a Chartered Accountant. A lower-tax comparison is an estimate, not personalised tax advice.
 
-## Milestones 1–5
+## Milestones 1–6
 
 - Registration, login, protected APIs, short-lived access JWTs, hashed/rotating refresh-token sessions, logout and revocation
 - Tax questionnaire and one tax profile per user
@@ -34,6 +34,9 @@ It does **not** submit an ITR, guarantee correctness, or replace a Chartered Acc
 - Prioritized preparation sessions and a dedicated ITR Preparation UI
 - Broker capital-gains summary parsing and deliberately limited sections 111A/112A listed-equity calculations
 - Assistant correction proposals that require explicit user confirmation before any authoritative change
+- Three-state filing-profile facts and deterministic AY-specific ITR-1/ITR-2 eligibility reasons
+- Canonical filing summaries, mapper-registry based TaxMate drafts, layered validation, staleness tracking, review, and export
+- A dedicated ITR Filing page; no portal submission, authentication, OTP, EVC, or e-verification
 
 ## Architecture
 
@@ -165,6 +168,12 @@ The manifest is `backend/app/knowledge/sources/verified_sources.json`. Re-ingest
 | GET | `/api/canonical-tax-data` | Canonical values, provenance and conflicts |
 | POST | `/api/canonical-tax-data/{id}/confirm` | Explicitly confirm a value/source |
 | POST | `/api/canonical-tax-data/{id}/correct` | Save an auditable correction |
+| GET, POST | `/api/itr/recommendation`, `/api/itr/recommendation/evaluate` | Deterministic current ITR-form recommendation |
+| GET | `/api/itr/filing-summary` | Current canonical filing summary |
+| POST | `/api/itr-drafts/generate` | Generate/reuse a TaxMate internal draft |
+| GET | `/api/itr-drafts`, `/api/itr-drafts/{id}` | List/review owned drafts |
+| GET | `/api/itr-drafts/{id}/validation` | Deterministic draft validation results |
+| GET | `/api/itr-drafts/{id}/export` | Export a current, passing TaxMate Draft JSON |
 | POST | `/api/reconciliation/run` | Rebuild normalized cross-document checks idempotently |
 | GET | `/api/reconciliation`, `/api/reconciliation/summary` | Latest reconciliation run |
 | GET | `/api/reconciliation/{result_id}` | One owned result |
@@ -185,7 +194,7 @@ All tax-profile, document and dashboard endpoints require `Authorization: Bearer
 
 ## MySQL schema
 
-The six migrations create thirty InnoDB-compatible relational tables, including:
+The seven migrations create thirty-three InnoDB-compatible relational tables, including:
 
 - `users`
 - `refresh_tokens`
@@ -204,6 +213,7 @@ The six migrations create thirty InnoDB-compatible relational tables, including:
 - `canonical_tax_values`, `tax_value_corrections`, `tax_data_audit_events`
 - `preparation_sessions`, `preparation_requirements`, `preparation_answers`
 - `capital_gains_extractions`, `capital_gains_items`
+- `itr_form_recommendations`, `itr_drafts`, `itr_draft_validation_results`
 
 UUID strings are primary keys. Foreign keys use meaningful cascade behavior. Email, token hash, one-profile-per-user, one-extraction-per-document and one-field-name-per-document are unique. User/document, expiry, upload-time and validation lookup columns are indexed. Monetary columns are `DECIMAL(15,2)`; parser and validation metadata use MySQL JSON.
 
@@ -236,6 +246,16 @@ Controlled ingestion normalizes content, splits by headings and paragraphs, reco
 The assistant classifies questions deterministically, retrieves verified chunks, optionally adds a minimal owned-user summary, sanitizes it, and calls a replaceable provider. The backend—not the model—maps returned chunk IDs to source records and URLs. Missing retrieval produces `knowledge_gap`; unsupported topics and override attempts produce `unsupported`; provider failure affects only explanations.
 
 The optional OpenAI integration uses the Responses API with structured JSON output and `store: false`. The built-in no-key provider is deliberately extractive: it summarizes only retrieved chunks and deterministic context. Neither provider can write tax-profile, reconciliation, or calculation records.
+
+## ITR recommendation, filing summary, and draft export
+
+Milestone 6 builds an ORM-independent `ITRFilingProfile` from canonical values, profile facts, preparation answers, current capital-gains classifications, open blockers, and the latest deterministic calculation. Required eligibility facts use `yes`, `no`, or `unknown`; unknown is never treated as false.
+
+AY 2026–27 rule version `AY2026-27.ITR.v1.0.0` evaluates ITR-1 and ITR-2 separately. ITR-1 covers supported resident salary/other-source cases, up to two house properties when the underlying calculation is supported, and section 112A LTCG up to ₹1,25,000; STCG and the documented disqualifying conditions make it ineligible. ITR-2 supports TaxMate's salaried plus verified listed-equity capital-gains scope, but is not used as a catch-all: business/professional income, non-resident calculation, foreign mapping, losses, and complex capital gains remain unsupported or require review. Rules were verified on 30 August 2026 against the official Income Tax Department [AY 2026–27 salaried guidance](https://www.incometax.gov.in/iec/foportal/help/individual/return-applicable-1), [ITR-1 FAQs](https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/ITR1-FAQ?mobile-app=1), and [ITR-2 FAQs](https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/file-itr-2-online).
+
+The filing summary maps salary, supported other sources, separate section 111A/112A capital-gains categories, reported/eligible/claimed deductions, tax computation, TDS, payable/refund, blockers, and provenance. `TaxMateITRDraft` is an intermediate representation selected through an `ITR-1`/`ITR-2` mapper registry. It is deliberately not bound to the official portal schema and is labeled `internal_draft` and `portal_submission_ready: false`.
+
+Validation layers cover completeness, current form eligibility, canonical/calculation freshness, field consistency, total-income arithmetic against the authoritative calculation, and TDS consistency. No independent tax calculation occurs in draft validation. A canonical correction or changed eligibility answer makes existing recommendations and drafts stale; stale or blocking drafts cannot be exported. Exports omit PAN/name from filenames and include a clear non-submission, non-portal-compatibility disclaimer.
 
 ## Security and privacy
 
@@ -279,6 +299,10 @@ Coverage includes earlier parsing/reconciliation/calculation behavior plus HTML/
 - Complex capital gains, crypto, foreign income, business income, notices, audits and litigation remain unsupported and may require professional review.
 - Provider availability affects only assistant explanations; AI-disabled mode leaves every earlier feature available.
 - Tax-rule changes still require versioned deterministic code changes, regardless of retrieved knowledge.
+- Only ITR-1 and ITR-2 are within the current form-selection scope; business/professional income is not forced into ITR-2.
+- Foreign asset/income mapping, loss carry-forward, non-resident calculations, and complex capital gains require review or remain unsupported.
+- TaxMate Draft JSON is an internal review/export format, not an officially schema-validated portal-import file.
+- No Income Tax portal login, credentials, OTP, EVC, Aadhaar verification, submission, or e-verification is implemented or collected.
 - No LLM is used, and no ITR is generated or submitted.
 - Readiness is only a preparation indicator.
 

@@ -19,4 +19,6 @@ class PreparationRuleEngine:
         if state["health_missing"]:add("80D_DETAILS_REQUIRED",RequirementType.MISSING_VALUE,"Confirm health-insurance amount","Add a verified Section 80D amount or supporting document.",RequirementPriority.HIGH,"No deduction is inferred from a yes/no answer.",DocumentType.HEALTH_INSURANCE_PROOF)
         if state["calculation_stale"]:add("CALCULATION_STALE",RequirementType.CALCULATION_ISSUE,"Recalculate tax","Canonical tax data changed after the last calculation.",RequirementPriority.HIGH,"The previous result is stale.")
         if state["reconciliation_issue"]:add("RECONCILIATION_ISSUE",RequirementType.RECONCILIATION_ISSUE,"Review reconciliation differences","Resolve source differences before relying on the result.",RequirementPriority.HIGH,"The latest reconciliation has warnings or errors.")
+        for question in state.get("eligibility_questions",[]):
+            rules.append(dict(requirement_code=question["code"],requirement_type=RequirementType.PROFILE_QUESTION,title=question["title"],description=question["question"],priority=RequirementPriority.BLOCKING,reason="This fact is required for deterministic ITR form eligibility.",related_document_type=None,related_item_type=None,metadata_json={"question":question["question"],"answer_type":question["answer_type"],"options":question["options"]}))
         return rules
