@@ -1,0 +1,30 @@
+{
+  "schemas": [
+    {
+      "assessment_year": "2026-27",
+      "form_type": "ITR-1",
+      "title": "ITR-1 AY 2026-27 JSON Schema",
+      "authority": "Income Tax Department, Government of India",
+      "source_url": "https://www.incometax.gov.in/iec/foportal/sites/default/files/2026-06/ITR-1_2026_Main_V1.1.json",
+      "schema_version": "V1.1",
+      "artifact_name": "ITR-1_2026_Main_V1.1.json",
+      "artifact_path": "artifacts/ay_2026_27/ITR-1_2026_Main_V1.1.json",
+      "retrieved_at": "2026-08-31T00:00:00+05:30",
+      "verified_at": "2026-08-31T00:00:00+05:30",
+      "expected_sha256": "6a0ef9f64065431879dcc724869d8455a640bcf11279d1818eb19f11448ce763"
+    },
+    {
+      "assessment_year": "2026-27",
+      "form_type": "ITR-2",
+      "title": "ITR-2 AY 2026-27 JSON Schema",
+      "authority": "Income Tax Department, Government of India",
+      "source_url": "https://www.incometax.gov.in/iec/foportal/sites/default/files/2026-08/ITR-2_2026_Main_V1.2.json",
+      "schema_version": "V1.2",
+      "artifact_name": "ITR-2_2026_Main_V1.2.json",
+      "artifact_path": "artifacts/ay_2026_27/ITR-2_2026_Main_V1.2.json",
+      "retrieved_at": "2026-08-31T00:00:00+05:30",
+      "verified_at": "2026-08-31T00:00:00+05:30",
+      "expected_sha256": "4e34389cb1cb1a0d9261fc6db8594d9bdfaf761f13d4af6b84c1862510e2aeeb"
+    }
+  ]
+}

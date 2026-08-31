@@ -640,3 +640,37 @@ class ITRDraft(TimestampMixin, Base):
 class ITRDraftValidationResult(Base):
     __tablename__="itr_draft_validation_results";__table_args__=(Index("ix_itr_validation_draft_severity","draft_id","severity"),MYSQL_TABLE_ARGS)
     id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);draft_id: Mapped[str]=mapped_column(ForeignKey("itr_drafts.id",ondelete="CASCADE"),index=True);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True);severity: Mapped[ITRValidationSeverity]=mapped_column(Enum(ITRValidationSeverity),index=True);code: Mapped[str]=mapped_column(String(100),index=True);field_path: Mapped[str | None]=mapped_column(String(300));message: Mapped[str]=mapped_column(String(500));metadata_json: Mapped[dict]=mapped_column(JSON,default=dict);created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
+
+
+class ITRSchemaSource(TimestampMixin, Base):
+    __tablename__="itr_schema_sources";__table_args__=(UniqueConstraint("assessment_year","form_type","content_hash",name="uq_itr_schema_source_version"),Index("ix_itr_schema_source_active","assessment_year","form_type","is_active"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);assessment_year: Mapped[str]=mapped_column(String(7),index=True);form_type: Mapped[ITRFormType]=mapped_column(Enum(ITRFormType),index=True)
+    title: Mapped[str]=mapped_column(String(300));authority: Mapped[str]=mapped_column(String(200));source_url: Mapped[str]=mapped_column(String(1000));schema_version: Mapped[str]=mapped_column(String(50),index=True)
+    retrieved_at: Mapped[datetime]=mapped_column(DateTime(timezone=True));verified_at: Mapped[datetime]=mapped_column(DateTime(timezone=True));content_hash: Mapped[str]=mapped_column(String(64),index=True);is_active: Mapped[bool]=mapped_column(Boolean,default=True,index=True);metadata_json: Mapped[dict]=mapped_column(JSON,default=dict)
+    artifacts: Mapped[list["ITRSchemaArtifact"]]=relationship(cascade="all, delete-orphan")
+
+
+class ITRSchemaArtifact(TimestampMixin, Base):
+    __tablename__="itr_schema_artifacts";__table_args__=(UniqueConstraint("schema_source_id","artifact_name","content_hash",name="uq_itr_schema_artifact_hash"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);schema_source_id: Mapped[str]=mapped_column(ForeignKey("itr_schema_sources.id",ondelete="CASCADE"),index=True);artifact_type: Mapped[str]=mapped_column(String(40),index=True);artifact_name: Mapped[str]=mapped_column(String(255));raw_schema_json: Mapped[dict]=mapped_column(JSON);normalized_schema_json: Mapped[dict]=mapped_column(JSON);content_hash: Mapped[str]=mapped_column(String(64),index=True);processing_status: Mapped[str]=mapped_column(String(30),index=True)
+
+
+class ITRSchemaMappedDraft(TimestampMixin, Base):
+    __tablename__="itr_schema_mapped_drafts";__table_args__=(UniqueConstraint("user_id","source_fingerprint",name="uq_itr_schema_draft_fingerprint"),Index("ix_itr_schema_draft_user_status","user_id","status","is_stale"),Index("ix_itr_schema_draft_period_form","assessment_year","form_type","created_at"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True);itr_draft_id: Mapped[str]=mapped_column(ForeignKey("itr_drafts.id",ondelete="CASCADE"),index=True);assessment_year: Mapped[str]=mapped_column(String(7),index=True);form_type: Mapped[ITRFormType]=mapped_column(Enum(ITRFormType),index=True);schema_source_id: Mapped[str]=mapped_column(ForeignKey("itr_schema_sources.id",ondelete="RESTRICT"),index=True);schema_version: Mapped[str]=mapped_column(String(50),index=True);adapter_version: Mapped[str]=mapped_column(String(60));status: Mapped[str]=mapped_column(String(30),index=True);mapped_payload_json: Mapped[dict]=mapped_column(JSON);source_fingerprint: Mapped[str]=mapped_column(String(64),index=True);validation_status: Mapped[str]=mapped_column(String(30),index=True);cross_field_status: Mapped[str]=mapped_column(String(30),index=True);compatibility_status: Mapped[str]=mapped_column(String(40),index=True);import_compatibility: Mapped[str]=mapped_column(String(50));coverage_json: Mapped[dict]=mapped_column(JSON,default=dict);is_stale: Mapped[bool]=mapped_column(Boolean,default=False,index=True)
+    field_mappings: Mapped[list["ITRFieldMapping"]]=relationship(cascade="all, delete-orphan");validations: Mapped[list["ITRSchemaValidationResult"]]=relationship(cascade="all, delete-orphan");mapping_issues: Mapped[list["ITRSchemaMappingIssue"]]=relationship(cascade="all, delete-orphan")
+
+
+class ITRFieldMapping(Base):
+    __tablename__="itr_field_mappings";__table_args__=(Index("ix_itr_field_mapping_draft_path","schema_mapped_draft_id","schema_path"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);schema_mapped_draft_id: Mapped[str]=mapped_column(ForeignKey("itr_schema_mapped_drafts.id",ondelete="CASCADE"),index=True);schema_path: Mapped[str]=mapped_column(String(500));source_type: Mapped[str]=mapped_column(String(50));source_id: Mapped[str | None]=mapped_column(String(36));canonical_tax_value_id: Mapped[str | None]=mapped_column(ForeignKey("canonical_tax_values.id",ondelete="SET NULL"),index=True);calculation_run_id: Mapped[str | None]=mapped_column(ForeignKey("tax_calculation_runs.id",ondelete="SET NULL"),index=True);recommendation_id: Mapped[str | None]=mapped_column(ForeignKey("itr_form_recommendations.id",ondelete="SET NULL"),index=True);mapping_rule_code: Mapped[str]=mapped_column(String(100),index=True);value_hash: Mapped[str]=mapped_column(String(64));created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
+
+
+class ITRSchemaValidationResult(Base):
+    __tablename__="itr_schema_validation_results";__table_args__=(Index("ix_itr_schema_validation_draft_severity","schema_mapped_draft_id","severity"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);schema_mapped_draft_id: Mapped[str]=mapped_column(ForeignKey("itr_schema_mapped_drafts.id",ondelete="CASCADE"),index=True);user_id: Mapped[str]=mapped_column(ForeignKey("users.id",ondelete="CASCADE"),index=True);severity: Mapped[str]=mapped_column(String(20),index=True);code: Mapped[str]=mapped_column(String(100),index=True);schema_path: Mapped[str | None]=mapped_column(String(500));message: Mapped[str]=mapped_column(String(800));metadata_json: Mapped[dict]=mapped_column(JSON,default=dict);created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
+
+
+class ITRSchemaMappingIssue(Base):
+    __tablename__="itr_schema_mapping_issues";__table_args__=(Index("ix_itr_schema_issue_draft_blocking","schema_mapped_draft_id","blocking"),MYSQL_TABLE_ARGS)
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=new_id);schema_mapped_draft_id: Mapped[str]=mapped_column(ForeignKey("itr_schema_mapped_drafts.id",ondelete="CASCADE"),index=True);issue_type: Mapped[str]=mapped_column(String(50),index=True);schema_path: Mapped[str | None]=mapped_column(String(500));code: Mapped[str]=mapped_column(String(100),index=True);message: Mapped[str]=mapped_column(String(800));blocking: Mapped[bool]=mapped_column(Boolean,default=False,index=True);created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())

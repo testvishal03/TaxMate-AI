@@ -1,10 +1,10 @@
 # TaxMate AI
 
-TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestones 1–6 cover reviewed tax data, deterministic AY 2026–27 calculations and ITR-1/ITR-2 recommendation, filing summaries, validated internal drafts, and safe JSON export.
+TaxMate AI is an educational tax-preparation assistant for salaried employees in India. Milestones 1–7 cover reviewed tax data, deterministic AY 2026–27 calculations, ITR-1/ITR-2 recommendation, internal drafts, official-schema mapping, provenance, validation, pre-filing review, and safe JSON exports.
 
 It does **not** submit an ITR, guarantee correctness, or replace a Chartered Accountant. A lower-tax comparison is an estimate, not personalised tax advice.
 
-## Milestones 1–6
+## Milestones 1–7
 
 - Registration, login, protected APIs, short-lived access JWTs, hashed/rotating refresh-token sessions, logout and revocation
 - Tax questionnaire and one tax profile per user
@@ -37,6 +37,8 @@ It does **not** submit an ITR, guarantee correctness, or replace a Chartered Acc
 - Three-state filing-profile facts and deterministic AY-specific ITR-1/ITR-2 eligibility reasons
 - Canonical filing summaries, mapper-registry based TaxMate drafts, layered validation, staleness tracking, review, and export
 - A dedicated ITR Filing page; no portal submission, authentication, OTP, EVC, or e-verification
+- Controlled official AY 2026–27 ITR-1 V1.1 and ITR-2 V1.2 schema artifacts with SHA-256 verification and versioned MySQL ingestion
+- Isolated official-schema adapters, field-level provenance, Draft-04 validation, deterministic cross-field checks, compatibility assessment, and Pre-Filing Review UI
 
 ## Architecture
 
@@ -143,6 +145,7 @@ After applying migrations, ingest the small approved source manifest:
 cd backend
 python -m app.cli.ingest_tax_knowledge
 python -m app.cli.check_tax_knowledge
+python -m app.cli.ingest_itr_schemas
 ```
 
 The manifest is `backend/app/knowledge/sources/verified_sources.json`. Re-ingesting unchanged content is idempotent; changed content creates a new document version and supersedes the older version. Use `--force` only to rebuild chunks/embeddings after changing the ingestion algorithm. Runtime chat uses stored content and does not depend on government websites being available.
@@ -174,6 +177,15 @@ The manifest is `backend/app/knowledge/sources/verified_sources.json`. Re-ingest
 | GET | `/api/itr-drafts`, `/api/itr-drafts/{id}` | List/review owned drafts |
 | GET | `/api/itr-drafts/{id}/validation` | Deterministic draft validation results |
 | GET | `/api/itr-drafts/{id}/export` | Export a current, passing TaxMate Draft JSON |
+| POST | `/api/itr-schema-drafts/generate` | Map the current internal draft through the active official schema adapter |
+| GET | `/api/itr-schema-drafts`, `/api/itr-schema-drafts/{id}` | List/review owned schema-mapped drafts |
+| GET | `/api/itr-schema-drafts/{id}/validation` | Official-schema and deterministic cross-field validation results |
+| GET | `/api/itr-schema-drafts/{id}/provenance` | Field-to-canonical/calculation source traceability |
+| GET | `/api/itr-schema-drafts/{id}/compatibility` | Separate schema and import-compatibility assessment |
+| GET | `/api/itr-schema-drafts/{id}/export` | Export passing schema-mapped JSON—not an official import file |
+| GET | `/api/itr-schema-drafts/{id}/review-package` | Export a safe TaxMate review package even when manual work remains |
+| GET | `/api/pre-filing-review` | Aggregated deterministic pre-filing review and checklist |
+| GET | `/api/itr-schemas/{assessment_year}/{form_type}` | Safe active official-schema metadata |
 | POST | `/api/reconciliation/run` | Rebuild normalized cross-document checks idempotently |
 | GET | `/api/reconciliation`, `/api/reconciliation/summary` | Latest reconciliation run |
 | GET | `/api/reconciliation/{result_id}` | One owned result |
@@ -194,7 +206,7 @@ All tax-profile, document and dashboard endpoints require `Authorization: Bearer
 
 ## MySQL schema
 
-The seven migrations create thirty-three InnoDB-compatible relational tables, including:
+The eight migrations create thirty-nine InnoDB-compatible relational tables, including:
 
 - `users`
 - `refresh_tokens`
@@ -214,6 +226,8 @@ The seven migrations create thirty-three InnoDB-compatible relational tables, in
 - `preparation_sessions`, `preparation_requirements`, `preparation_answers`
 - `capital_gains_extractions`, `capital_gains_items`
 - `itr_form_recommendations`, `itr_drafts`, `itr_draft_validation_results`
+- `itr_schema_sources`, `itr_schema_artifacts`, `itr_schema_mapped_drafts`
+- `itr_field_mappings`, `itr_schema_validation_results`, `itr_schema_mapping_issues`
 
 UUID strings are primary keys. Foreign keys use meaningful cascade behavior. Email, token hash, one-profile-per-user, one-extraction-per-document and one-field-name-per-document are unique. User/document, expiry, upload-time and validation lookup columns are indexed. Monetary columns are `DECIMAL(15,2)`; parser and validation metadata use MySQL JSON.
 
@@ -256,6 +270,18 @@ AY 2026–27 rule version `AY2026-27.ITR.v1.0.0` evaluates ITR-1 and ITR-2 separ
 The filing summary maps salary, supported other sources, separate section 111A/112A capital-gains categories, reported/eligible/claimed deductions, tax computation, TDS, payable/refund, blockers, and provenance. `TaxMateITRDraft` is an intermediate representation selected through an `ITR-1`/`ITR-2` mapper registry. It is deliberately not bound to the official portal schema and is labeled `internal_draft` and `portal_submission_ready: false`.
 
 Validation layers cover completeness, current form eligibility, canonical/calculation freshness, field consistency, total-income arithmetic against the authoritative calculation, and TDS consistency. No independent tax calculation occurs in draft validation. A canonical correction or changed eligibility answer makes existing recommendations and drafts stale; stale or blocking drafts cannot be exported. Exports omit PAN/name from filenames and include a clear non-submission, non-portal-compatibility disclaimer.
+
+## Official schema mapping and pre-filing review
+
+Milestone 7 preserves the internal boundary: canonical data and the deterministic calculation still produce `TaxMateITRDraft`; official field names exist only in `backend/app/itr_schemas/` adapters. Controlled ingestion reads checked-in artifacts whose hashes must match `schema_manifest.json`, rejects non-local `$ref` values, stores immutable source/artifact versions, and selects only one active source per assessment year and form. Runtime mapping never depends on live network access.
+
+The verified artifacts are the Income Tax Department's [ITR-1 AY 2026–27 JSON Schema V1.1](https://www.incometax.gov.in/iec/foportal/sites/default/files/2026-06/ITR-1_2026_Main_V1.1.json), SHA-256 `6a0ef9f64065431879dcc724869d8455a640bcf11279d1818eb19f11448ce763`, verified 31 August 2026, and [ITR-2 AY 2026–27 JSON Schema V1.2](https://www.incometax.gov.in/iec/foportal/sites/default/files/2026-08/ITR-2_2026_Main_V1.2.json), SHA-256 `4e34389cb1cb1a0d9261fc6db8594d9bdfaf761f13d4af6b84c1862510e2aeeb`, verified 31 August 2026. Adapter versions are `AY2026_27_ITR1_ADAPTER_V1` and `AY2026_27_ITR2_ADAPTER_V1`.
+
+Adapters map only supported authoritative values: canonical salary and other sources, claimed—not merely reported—deductions, reconciled TDS, separate section 111A STCG and section 112A LTCG, and totals from the current calculation. They never use AIS turnover as capital gain or recalculate tax. Every mapped value receives a stable mapping-rule code, a value hash, and canonical/calculation/recommendation references.
+
+`schema_valid` means the payload passes the controlled official Draft-04 JSON Schema. `cross_field_valid` means mapped amounts match current TaxMate authorities. `import_compatibility_unverified` means no official offline-utility import was performed. These statuses are intentionally independent. Missing PAN/address/DOB, filing section, verification declaration, bank details, or detailed capital-gain schedules are surfaced as blocking mapping issues rather than invented. Consequently, the review package can be useful while the schema-mapped JSON export remains blocked.
+
+The Pre-Filing Review page aggregates recommendation/draft/schema freshness, schema and cross-field validations, coverage, missing/unsupported items, provenance, compatibility and export status. It never displays “filed” or “ready to submit,” and no portal authentication or submission functionality exists.
 
 ## Security and privacy
 
@@ -301,9 +327,11 @@ Coverage includes earlier parsing/reconciliation/calculation behavior plus HTML/
 - Tax-rule changes still require versioned deterministic code changes, regardless of retrieved knowledge.
 - Only ITR-1 and ITR-2 are within the current form-selection scope; business/professional income is not forced into ITR-2.
 - Foreign asset/income mapping, loss carry-forward, non-resident calculations, and complex capital gains require review or remain unsupported.
-- TaxMate Draft JSON is an internal review/export format, not an officially schema-validated portal-import file.
+- TaxMate Draft JSON remains internal. A separate schema-mapped draft may pass official JSON Schema validation, but that does not guarantee Income Tax utility or portal import acceptance.
+- Current profiles do not collect every official personal, filing, verification, bank, or transaction-level Schedule CG field; those gaps block validated schema export and require manual completion outside TaxMate.
+- Official utility import compatibility is unverified; Milestone 7 does not run the offline utility.
 - No Income Tax portal login, credentials, OTP, EVC, Aadhaar verification, submission, or e-verification is implemented or collected.
-- No LLM is used, and no ITR is generated or submitted.
+- No LLM can determine schema validity, and no ITR is submitted.
 - Readiness is only a preparation indicator.
 
 ## Disclaimer

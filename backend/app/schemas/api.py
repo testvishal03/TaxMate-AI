@@ -139,6 +139,7 @@ class ReadinessOut(BaseModel):
     filing_status: Literal["not_ready","needs_review","ready_for_draft","draft_ready","export_ready"] = "not_ready"
     form_eligibility: dict | None = None
     draft_status: dict | None = None
+    pre_filing_status: dict | None = None
     blocking_items: list[dict | str] = Field(default_factory=list)
 
 

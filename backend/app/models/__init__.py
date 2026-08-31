@@ -13,7 +13,8 @@ from app.models.entities import (CanonicalTaxValue, CanonicalValueStatus, TaxVal
     PreparationSession, PreparationStatus, PreparationRequirement, PreparationAnswer, RequirementType, RequirementStatus,
     RequirementPriority, CapitalGainsExtraction, CapitalGainsItem, CapitalAssetCategory, CapitalGainType, TaxDataAuditEvent)
 from app.models.entities import (ITRFormType, ITRRecommendationStatus, ITRDraftStatus, ITRValidationSeverity,
-    ITRFormRecommendation, ITRDraft, ITRDraftValidationResult)
+    ITRFormRecommendation, ITRDraft, ITRDraftValidationResult, ITRSchemaSource, ITRSchemaArtifact,
+    ITRSchemaMappedDraft, ITRFieldMapping, ITRSchemaValidationResult, ITRSchemaMappingIssue)
 
 __all__ = ["User", "RefreshToken", "TaxProfile", "Document", "Form16Extraction",
            "DocumentExtractedField", "DocumentValidationResult", "DocumentType",
@@ -30,4 +31,5 @@ __all__ += ["CanonicalTaxValue","CanonicalValueStatus","TaxValueCorrection","Cor
             "RequirementStatus","RequirementPriority","CapitalGainsExtraction","CapitalGainsItem","CapitalAssetCategory",
             "CapitalGainType","TaxDataAuditEvent"]
 __all__ += ["ITRFormType","ITRRecommendationStatus","ITRDraftStatus","ITRValidationSeverity",
-            "ITRFormRecommendation","ITRDraft","ITRDraftValidationResult"]
+            "ITRFormRecommendation","ITRDraft","ITRDraftValidationResult","ITRSchemaSource","ITRSchemaArtifact",
+            "ITRSchemaMappedDraft","ITRFieldMapping","ITRSchemaValidationResult","ITRSchemaMappingIssue"]

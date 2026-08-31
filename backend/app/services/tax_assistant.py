@@ -33,6 +33,7 @@ class TaxAssistantService:
     def classify(question):
         q=question.lower()
         if any(x in q for x in UNSUPPORTED_TERMS):return "unsupported_tax_question"
+        if any(x in q for x in ("schema validation","schema valid","import this","upload this json","import compatibility","not mapped","schema-mapped","schema mapped","export blocked","value come from","pre-filing","pre filing")):return "pre_filing_question"
         if any(x in q for x in ("what am i missing","documents am i missing","before filing","readiness")):return "missing_information_question"
         if any(x in q for x in ("which itr","what itr","itr form","why can't i use itr","why cant i use itr","filing summary","my draft","export my itr","export draft","blocking my draft")):return "itr_filing_question"
         if any(x in q for x in ("new regime","old regime","regime lower","regime cheaper")):return "tax_regime_question"
@@ -88,6 +89,7 @@ class TaxAssistantService:
         self.db.commit()
         category=self.classify(question);profile=self.db.scalar(select(TaxProfile).where(TaxProfile.user_id==user_id));ay=profile.assessment_year if profile else "2026-27";actions=self._correction_actions(user_id,question) if profile else []
         if category=="itr_filing_question":actions.append({"type":"OPEN_ITR_RECOMMENDATION","requires_confirmation":False,"label":"Open ITR Filing","path":"/itr-filing"})
+        if category=="pre_filing_question":actions.append({"type":"OPEN_PRE_FILING_REVIEW","requires_confirmation":False,"label":"Open Pre-Filing Review","path":"/pre-filing-review"})
         if category=="unsupported_tax_question" or any(x in question.lower() for x in INJECTION_PATTERNS):
             answer="I can’t alter TaxMate’s authoritative tax data or provide an unsupported tax conclusion. For complex or unsupported matters, use verified records and consider professional review."
             return self._persist(conversation,user_id,answer,"unsupported",[],use_my_tax_data,category,[],None)

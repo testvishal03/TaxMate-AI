@@ -130,3 +130,5 @@ class CanonicalTaxDataService:
         self.db.execute(update(ReconciliationRun).where(ReconciliationRun.user_id==user_id).values(is_stale=True))
         self.db.execute(update(ITRFormRecommendation).where(ITRFormRecommendation.user_id==user_id).values(is_stale=True,status=ITRRecommendationStatus.STALE))
         self.db.execute(update(ITRDraft).where(ITRDraft.user_id==user_id).values(is_stale=True,status=ITRDraftStatus.STALE,validation_status="stale"))
+        from app.models import ITRSchemaMappedDraft
+        self.db.execute(update(ITRSchemaMappedDraft).where(ITRSchemaMappedDraft.user_id==user_id).values(is_stale=True,status="stale",compatibility_status="not_assessed"))

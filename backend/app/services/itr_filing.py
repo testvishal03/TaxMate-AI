@@ -72,9 +72,10 @@ class ITRFormRecommendationService:
         elif "ITR-2" in eligible:form,status,primary="ITR-2","recommended","ITR-2 is currently eligible; ITR-1 is not suitable for the prepared income profile."
         elif any(x.status=="needs_review" for x in results):form,status,primary=None,"needs_review","TaxMate needs eligibility confirmations or a current calculation before recommending a form."
         else:form,status,primary=None,"unsupported","TaxMate's current ITR-1/ITR-2 scope does not cover this filing profile."
-        reasons=[r.model_dump(mode="json") for x in results for r in x.supporting_reasons]
-        blocks=[r.model_dump(mode="json") for x in results for r in x.blocking_reasons]
-        unknowns=[r.model_dump(mode="json") for x in results for r in x.unknown_requirements]
+        selected=next((x for x in results if x.form_type==form),None)
+        reasons=[r.model_dump(mode="json") for x in (selected and [selected] or results) for r in x.supporting_reasons]
+        blocks=[r.model_dump(mode="json") for x in (selected and [selected] or results) for r in x.blocking_reasons]
+        unknowns=[r.model_dump(mode="json") for x in (selected and [selected] or results) for r in x.unknown_requirements]
         snapshot=profile.model_dump(mode="json");latest=self.db.scalar(select(ITRFormRecommendation).where(ITRFormRecommendation.user_id==user_id,ITRFormRecommendation.financial_year==profile.financial_year).order_by(ITRFormRecommendation.created_at.desc()))
         if latest and latest.profile_snapshot_json==snapshot and not latest.is_stale:return latest
         if latest:latest.is_stale=True;latest.status=ITRRecommendationStatus.STALE

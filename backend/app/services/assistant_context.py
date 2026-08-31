@@ -7,7 +7,7 @@ from app.models import (Document, ReconciliationResult, ReconciliationRun, TaxCa
                         TaxProfile, TaxRegimeComparison)
 from app.services.readiness import ReadinessService
 from app.services.itr_filing import ITRFormRecommendationService
-from app.models import ITRDraft
+from app.models import ITRDraft,ITRSchemaMappedDraft
 
 
 def amount(value): return f"₹{Decimal(value):,.2f}"
@@ -66,4 +66,12 @@ class TaxAssistantContextService:
             draft=self.db.scalar(select(ITRDraft).where(ITRDraft.user_id==user_id).order_by(ITRDraft.created_at.desc()))
             if draft:context["itr_draft"]={"id":draft.id,"form_type":draft.form_type.value,"status":draft.status.value,"validation_status":draft.validation_status,"is_stale":draft.is_stale,"portal_submission_ready":False}
             context["links"].append({"label":"Open ITR filing","path":"/itr-filing"})
+        if category=="pre_filing_question" and profile:
+            mapped=self.db.scalar(select(ITRSchemaMappedDraft).where(ITRSchemaMappedDraft.user_id==user_id).order_by(ITRSchemaMappedDraft.created_at.desc()))
+            if mapped:
+                context["pre_filing_review"]={"schema_mapped_draft_id":mapped.id,"form_type":mapped.form_type.value,"schema_version":mapped.schema_version,"mapping_status":mapped.status,"schema_validation_status":mapped.validation_status,"cross_field_status":mapped.cross_field_status,"compatibility_status":mapped.compatibility_status,"import_compatibility":mapped.import_compatibility,"is_stale":mapped.is_stale,"blocking_items":[{"code":x.code,"message":x.message} for x in mapped.mapping_issues if x.blocking]+[{"code":x.code,"message":x.message} for x in mapped.validations if x.severity in {"error","blocking"}],"mapped_fields":[{"schema_path":x.schema_path,"mapping_rule_code":x.mapping_rule_code,"source_type":x.source_type} for x in mapped.field_mappings]}
+                context["answer_facts"].append(f"the persisted official-schema validation status is {mapped.validation_status}, cross-field status is {mapped.cross_field_status}, and import compatibility is {mapped.import_compatibility}.")
+                if mapped.import_compatibility!="import_compatibility_verified":context["review_guidance"].append("Schema validation does not guarantee direct Income Tax utility or portal import acceptance; compatibility is unverified.")
+            else:context["review_guidance"].append("Generate an official-schema mapping before relying on pre-filing validation or compatibility status.")
+            context["links"].append({"label":"Open pre-filing review","path":"/pre-filing-review"})
         return sanitize_ai_context(context)

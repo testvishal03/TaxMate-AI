@@ -1,5 +1,5 @@
 import { api,download } from './client'
-import type { AssistantAnswer, AssistantConversation, AssistantStatus, CanonicalTaxValue, Document, EligibilityQuestion, Extraction, ITRDraft, ITRFilingSummary, ITRRecommendation, PreparationSummary, Readiness, ReconciliationSummary, TaxCalculation, TaxCalculationInput, TaxComparison, TaxProfile, Tokens, User } from '../types'
+import type { AssistantAnswer, AssistantConversation, AssistantStatus, CanonicalTaxValue, Document, EligibilityQuestion, Extraction, ITRDraft, ITRFieldProvenance, ITRFilingSummary, ITRRecommendation, ITRSchemaDraft, PreFilingReview, PreparationSummary, Readiness, ReconciliationSummary, TaxCalculation, TaxCalculationInput, TaxComparison, TaxProfile, Tokens, User } from '../types'
 export const authApi = {
   register:(data:{full_name:string;email:string;password:string})=>api<User>('/auth/register',{method:'POST',body:JSON.stringify(data)}),
   login:(data:{email:string;password:string})=>api<Tokens>('/auth/login',{method:'POST',body:JSON.stringify(data)}),
@@ -24,6 +24,7 @@ export const taxCalculationsApi={
   latest:()=>api<TaxComparison>('/tax-calculations/comparison/latest')
 }
 export const itrFilingApi={recommendation:()=>api<ITRRecommendation>('/itr/recommendation'),evaluate:()=>api<ITRRecommendation>('/itr/recommendation/evaluate',{method:'POST'}),summary:()=>api<ITRFilingSummary>('/itr/filing-summary'),generate:()=>api<ITRDraft>('/itr-drafts/generate',{method:'POST'}),drafts:()=>api<ITRDraft[]>('/itr-drafts'),draft:(id:string)=>api<ITRDraft>(`/itr-drafts/${id}`),validation:(id:string)=>api(`/itr-drafts/${id}/validation`),export:(id:string)=>download(`/itr-drafts/${id}/export`)}
+export const preFilingApi={review:()=>api<PreFilingReview>('/pre-filing-review'),generate:()=>api<ITRSchemaDraft>('/itr-schema-drafts/generate',{method:'POST'}),drafts:()=>api<ITRSchemaDraft[]>('/itr-schema-drafts'),draft:(id:string)=>api<ITRSchemaDraft>(`/itr-schema-drafts/${id}`),provenance:(id:string)=>api<ITRFieldProvenance[]>(`/itr-schema-drafts/${id}/provenance`),export:(id:string)=>download(`/itr-schema-drafts/${id}/export`),reviewPackage:(id:string)=>download(`/itr-schema-drafts/${id}/review-package`)}
 export const assistantApi={
   status:()=>api<AssistantStatus>('/assistant/status'),
   conversations:()=>api<AssistantConversation[]>('/assistant/conversations'),
